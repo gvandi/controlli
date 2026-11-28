@@ -75,7 +75,9 @@ class ModelloFinto:
 
     def create(self, **richiesta):
         contenuto = richiesta["messages"][0]["content"]
-        if isinstance(contenuto, str) and "documento commerciale" in contenuto:
+        # la richiesta del documento si riconosce dal suo prompt per intero: anche quello delle entità
+        # nomina il "documento commerciale", per dire che cosa NON elencare
+        if isinstance(contenuto, str) and contenuto.startswith(lettura_modello.PROMPT_DOCUMENTO[:60]):
             self.richieste_documento.append(richiesta)
             if isinstance(self.documento, Exception):
                 raise self.documento
@@ -364,7 +366,10 @@ class CodaTest(ConFile):
         # e compaiono le informazioni fuori catalogo
         from elaborazione import ammissione
 
-        EntitaEstratta.objects.create(file=primo, etichetta="data di consegna", valore="12/03/2024", soggetto=soggetto)
+        EntitaEstratta.objects.create(
+            file=primo, elaborazione=Elaborazione.objects.filter(file=primo).latest("pk"),
+            etichetta="data di consegna", valore="12/03/2024", soggetto=soggetto,
+        )
         self.assertEqual(coda.altre_informazioni(soggetto, self.anna), [])
         with override_settings(CALCOLO_AMMETTE=dict.fromkeys(ammissione.CRITERI, True)):
             larga = {riga["voce"].codice: riga for riga in coda.scheda_del_soggetto(soggetto, self.anna)}
@@ -398,8 +403,12 @@ class CodaTest(ConFile):
 
         # il revisore scarta il valore sbagliato e conferma l'altro: i file tornano elaborati
         sbagliato = ricavi_2024.get(file=primo)
-        self.pagina(self.anna, "file", primo.pk, azione="scarta", entita=sbagliato.pk)
-        self.pagina(self.anna, "file", secondo.pk, azione="conferma_tutte")
+        def tutte(file, tranne=None):
+            return [n for n in EntitaEstratta.objects.filter(file=file, ritirata=False).values_list("pk", flat=True) if n != tranne]
+
+        self.pagina(self.anna, "file", primo.pk, azione="conserva", entita=tutte(primo, tranne=sbagliato.pk))
+        self.pagina(self.anna, "file", secondo.pk, azione="conserva", entita=tutte(secondo))
+        self.assertTrue(EntitaEstratta.objects.get(pk=sbagliato.pk).ritirata)
         self.assertEqual((self.stato(primo), self.stato(secondo)), (archivio.FILE_ELABORATO, archivio.FILE_ELABORATO))
         scheda = {riga["voce"].codice: riga for riga in coda.scheda_del_soggetto(soggetto, self.anna)}
         self.assertEqual({e.valore for e in scheda["RICAVI"]["valori"]}, {"250.000", "90.000"})
@@ -908,10 +917,9 @@ class DocumentoTest(ConFile):
             stato = dati_reali.stato_dei_dati()
             self.assertEqual((stato["aggiornati"], stato["mai_calcolati"], stato["rapporti_in_uso"]), (True, False, 1))
             self.assertNotContains(self.client.get(reverse("home")), "non sono aggiornati")
-            # un documento in più (qui: tolto) e i dati tornano indietro rispetto all'archivio
-            Documento.objects.all().update(ritirato=True)
+            # se un documento cambia (qui: l'importo) i dati in uso non sono più quelli dell'archivio
+            Documento.objects.all().update(totale="9999.99")
             self.assertFalse(dati_reali.stato_dei_dati()["aggiornati"])
-            Documento.objects.all().update(ritirato=False)
 
     def test_documento_e_citazione_non_allungano_la_risposta_sulle_entita(self):
         file = self.carica(DDT + "\nAmministratore: Mario Rossi.", nome="ddt.txt")
@@ -935,7 +943,10 @@ class DocumentoTest(ConFile):
         diritti(self.anna, "archivio.cancella_definitivamente")
         riepilogo = dict(cancellazione.anteprima(FileCaricato.objects.get(pk=file.pk), True)["righe"])
         self.assertEqual(riepilogo["documenti riconosciuti"], 1)
-        cancellazione.cancella(FileCaricato.objects.get(pk=file.pk), self.anna, "Documento caricato per errore", True)
+        from django.contrib.auth import get_user_model
+
+        anna = get_user_model().objects.get(pk=self.anna.pk)     # riletta: i diritti si ricordano sull'oggetto
+        cancellazione.cancella(FileCaricato.objects.get(pk=file.pk), anna, "Documento caricato per errore", True)
         self.assertEqual((Documento.objects.count(), ParteDelDocumento.objects.count()), (0, 0))
         self.assertFalse(Soggetto.objects.exists())
 
@@ -953,6 +964,7 @@ class DocumentoTest(ConFile):
         self.assertIsNone(lettura_modello.documento_dalla_risposta({"documento": None}))
 
 
+@override_settings(ELABORAZIONE_MODELLO_NOME="modello-di-prova")
 class ScansioneTest(ConFile):
     """Il percorso delle scansioni: immagini, trascrizione, regole, entità del modello. Con un modello finto."""
 

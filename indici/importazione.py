@@ -60,8 +60,13 @@ def _importo(testo):
     return importo
 
 
-def _una_riga(riga, tipi, classi, fonte):
-    """Scrive una riga del file. Restituisce True se ha creato, False se ha aggiornato."""
+def _una_riga(riga, tipi, classi, fonte, presenti=COLONNE):
+    """
+    Scrive una riga del file. Restituisce True se ha creato, False se ha aggiornato.
+    presenti: le colonne che il file ha. Si scrivono solo quelle: un file con il solo fatturato
+    aggiorna il fatturato e lascia com'erano attività e dipendenti. Una colonna presente con la
+    cella vuota, invece, cancella il valore.
+    """
     periodo = riga["periodo"]
     try:
         periodo_valido(periodo)
@@ -90,20 +95,24 @@ def _una_riga(riga, tipi, classi, fonte):
     except anagrafica.IdentificativoNonValido as problema:
         raise RigaNonValida(str(problema))
     Soggetto.objects.filter(pk=fascicolo.soggetto_id, provvisorio=True).update(provvisorio=False)
+    valori = {"fonte": fonte[:120]}
+    if "denominazione" in presenti:
+        valori["denominazione"] = riga["denominazione"][:255]
+    if "ateco" in presenti:
+        valori["codice_attivita"] = riga["ateco"][:20]
+    if "dipendenti" in presenti:
+        valori.update(dipendenti=dipendenti, classe_dipendenti=classe_dipendenti)
+    if "fatturato" in presenti:
+        valori.update(fatturato=fatturato, classe_fatturato=classe_fatturato)
     _, creata = DatiPerPeriodo.objects.update_or_create(
-        soggetto_id=fascicolo.soggetto_id, periodo=periodo,
-        defaults={
-            "denominazione": riga["denominazione"][:255], "codice_attivita": riga["ateco"][:20],
-            "dipendenti": dipendenti, "fatturato": fatturato,
-            "classe_dipendenti": classe_dipendenti, "classe_fatturato": classe_fatturato, "fonte": fonte[:120],
-        },
+        soggetto_id=fascicolo.soggetto_id, periodo=periodo, defaults=valori,
     )
     # Il nome dell'anagrafica ufficiale prevale su quello nato dai documenti o dalle
     # dichiarazioni, purché questa riga sia del periodo più recente del soggetto (n. 93)
     piu_recente = DatiPerPeriodo.objects.filter(soggetto_id=fascicolo.soggetto_id).order_by("-periodo").first()
     if piu_recente.periodo == periodo:
         soggetto = Soggetto.objects.get(pk=fascicolo.soggetto_id)
-        if anagrafica.imposta_denominazione(soggetto, riga["denominazione"], ufficiale=True):
+        if "denominazione" in presenti and anagrafica.imposta_denominazione(soggetto, riga["denominazione"], ufficiale=True):
             archivio.allinea_titolo(soggetto)
     return creata
 
@@ -133,7 +142,7 @@ def importa(testo, fonte=""):
             continue
         try:
             with transaction.atomic():
-                creata = _una_riga(riga, tipi, classi, fonte)
+                creata = _una_riga(riga, tipi, classi, fonte, presenti=set(nomi))
             resoconto["create" if creata else "aggiornate"] += 1
         except RigaNonValida as problema:
             resoconto["rifiutate"].append((numero, str(problema)))

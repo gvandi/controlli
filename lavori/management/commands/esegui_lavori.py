@@ -12,7 +12,7 @@ import socket
 import time
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 
 from lavori import servizi
 
@@ -37,7 +37,10 @@ class Command(BaseCommand):
         self.stdout.write(f"In ascolto ({', '.join(tipi) or 'tutti i tipi'}). Ctrl+C per fermare.")
         try:
             while True:
-                close_old_connections()
+                # Un processo che resta acceso per giorni non deve tenersi una connessione morta.
+                # Dentro una transazione (le prove) la connessione non si tocca.
+                if not connection.in_atomic_block:
+                    close_old_connections()
                 servizi.segnala(nome, tipi)
                 lavoro = servizi.prendi(tipi)
                 if lavoro is None:

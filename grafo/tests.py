@@ -858,8 +858,9 @@ class StrutturaTest(SimpleTestCase):
         self.assertNotIn("django", self._importazioni("calcolatrice.py")[1])
         for nome_file in ("protocollo_mcp.py", "servizio_mcp.py", "views.py", "sessioni.py"):
             self.assertNotIn("mcp", self._importazioni(nome_file)[1], nome_file)
-        # la libreria OAuth si usa in un solo punto: dove si verifica il token (views.py)
-        for nome_file in ("sessioni.py", "servizio_mcp.py", "protocollo_mcp.py", "interrogazione.py", "models.py"):
+        # la libreria OAuth si usa in due soli punti: dove si verifica il token (views.py) e dove
+        # si elencano e si revocano le autorizzazioni date alle chat (sessioni.py, dalla versione 31)
+        for nome_file in ("servizio_mcp.py", "protocollo_mcp.py", "interrogazione.py", "models.py"):
             self.assertNotIn("oauth2_provider", self._importazioni(nome_file)[1], nome_file)
         self.assertNotIn("torch", sys.modules)  # queste prove hanno caricato l'app senza PyTorch
 
@@ -880,5 +881,7 @@ class StrutturaTest(SimpleTestCase):
             {"schema": contratto.SCHEMA_SPIEGAZIONE}, "spiegazione", contratto.SPIEGAZIONE_ACCETTATA
         ))
         # la versione scritta dall'ultima migrazione deve essere quella dichiarata dal codice
-        ultima = sorted((CARTELLA_APP / "migrations").glob("0*.py"))[-1].read_text(encoding="utf-8")
+        # (l'ultima che tocca lo schema: quelle che cambiano solo le etichette non dichiarano nulla)
+        migrazioni = [m.read_text(encoding="utf-8") for m in sorted((CARTELLA_APP / "migrations").glob("0*.py"))]
+        ultima = [testo for testo in migrazioni if "VERSIONE_SCHEMA = " in testo][-1]
         self.assertIn(f'VERSIONE_SCHEMA = "{contratto.VERSIONE_SCHEMA}"', ultima)
