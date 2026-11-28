@@ -75,7 +75,9 @@ class ModelloFinto:
 
     def create(self, **richiesta):
         contenuto = richiesta["messages"][0]["content"]
-        if isinstance(contenuto, str) and "documento commerciale" in contenuto:
+        # la richiesta del documento si riconosce dal suo prompt per intero: anche quello delle entità
+        # nomina il "documento commerciale", per dire che cosa NON elencare
+        if isinstance(contenuto, str) and contenuto.startswith(lettura_modello.PROMPT_DOCUMENTO[:60]):
             self.richieste_documento.append(richiesta)
             if isinstance(self.documento, Exception):
                 raise self.documento
@@ -364,7 +366,10 @@ class CodaTest(ConFile):
         # e compaiono le informazioni fuori catalogo
         from elaborazione import ammissione
 
-        EntitaEstratta.objects.create(file=primo, etichetta="data di consegna", valore="12/03/2024", soggetto=soggetto)
+        EntitaEstratta.objects.create(
+            file=primo, elaborazione=Elaborazione.objects.filter(file=primo).latest("pk"),
+            etichetta="data di consegna", valore="12/03/2024", soggetto=soggetto,
+        )
         self.assertEqual(coda.altre_informazioni(soggetto, self.anna), [])
         with override_settings(CALCOLO_AMMETTE=dict.fromkeys(ammissione.CRITERI, True)):
             larga = {riga["voce"].codice: riga for riga in coda.scheda_del_soggetto(soggetto, self.anna)}
