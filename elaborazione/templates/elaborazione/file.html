@@ -190,7 +190,7 @@
       <tr>
         <td>{{ el.iniziata_il|date:"Y-m-d H:i" }}</td><td>{{ el.esito|default:"in corso" }}</td><td>{{ el.natura }}</td>
         <td>{{ el.motore }}{% if el.modello %} / {{ el.modello }} / prompt {{ el.versione_prompt }}{% endif %}</td>
-        <td>{{ el.pagine }}</td><td class="tenue">{{ el.errore }}</td>
+        <td>{{ el.pagine }}</td><td class="tenue">{% if el.errore %}{% if user.is_staff or perms.lavori.view_lavoro %}{{ el.errore }}{% else %}{% translate "vedi l'avviso in alto" %}{% endif %}{% endif %}</td>
       </tr>
     {% empty %}
       <tr><td colspan="6" class="tenue">{% translate "Il file non è ancora stato preso dalla coda." %}</td></tr>
