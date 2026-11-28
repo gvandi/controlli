@@ -67,15 +67,15 @@ jobs:
             echo
             echo '```'
             if [ -f esito_prove.txt ]; then
-              grep -E "^(ERROR|FAIL):" esito_prove.txt | head -60
-              echo "..."
-              tail -n 60 esito_prove.txt
+              # tutto ciò che viene dopo la prima prova non riuscita, senza le righe del telaio di prova
+              sed -n '/^=\{20,\}$/,$p' esito_prove.txt | grep -v -E "site-packages|^    (return|yield|with|self\._|testMethod|result|~+\^*|\^+)" | head -c 58000
+              tail -n 6 esito_prove.txt
             else
               echo "Le prove non sono partite: guardare i passi precedenti (installazione, migrazioni)."
             fi
             echo '```'
           } > riassunto.md
-          cut -c1-400 riassunto.md | head -c 60000 > riassunto_breve.md
+          cut -c1-600 riassunto.md | head -c 63000 > riassunto_breve.md
           cat riassunto_breve.md >> "$GITHUB_STEP_SUMMARY"
       - name: Commento nella richiesta di unione
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
