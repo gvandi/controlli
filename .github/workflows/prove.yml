@@ -1,0 +1,91 @@
+# PROVE AUTOMATICHE
+#
+# A ogni richiesta di unione (e a ogni unione in main) GitHub avvia un PostgreSQL vuoto, installa
+# requirements.txt e lancia le prove dell'applicativo. L'esito compare accanto alla richiesta di
+# unione e, in breve, in un commento: così chi ha scritto la modifica lo legge senza aprire i registri.
+#
+# Che cosa NON gira qui: la lettura vera dei documenti (non c'è il modello locale) e
+# l'addestramento della GNN (non c'è PyTorch). Le prove che ne hanno bisogno usano un modello
+# finto oppure si saltano da sole.
+#
+# La parola d'ordine qui sotto NON è una credenziale: è quella di una base di dati che nasce vuota
+# a ogni esecuzione e sparisce alla fine. Le credenziali vere non stanno nel repository.
+name: Prove
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: prove-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prove:
+    name: python manage.py test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: solo-per-le-prove
+          POSTGRES_DB: controlli
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CONTROLLI_DEBUG: "1"
+      CONTROLLI_DB_HOST: 127.0.0.1
+      CONTROLLI_DB_USER: postgres
+      CONTROLLI_DB_PASSWORD: solo-per-le-prove
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Installa le librerie
+        run: pip install -r requirements.txt
+      - name: Le migrazioni corrispondono ai modelli
+        run: python manage.py makemigrations --check --dry-run
+      - name: Prove
+        id: prove
+        run: |
+          set -o pipefail
+          python manage.py test --noinput 2>&1 | tee esito_prove.txt
+      - name: Riassunto
+        if: always()
+        run: |
+          {
+            echo "### Prove: ${{ steps.prove.outcome == 'success' && 'riuscite' || 'NON riuscite' }}"
+            echo
+            echo '```'
+            if [ -f esito_prove.txt ]; then
+              grep -E "^(ERROR|FAIL):" esito_prove.txt | head -60
+              echo "..."
+              tail -n 60 esito_prove.txt
+            else
+              echo "Le prove non sono partite: guardare i passi precedenti (installazione, migrazioni)."
+            fi
+            echo '```'
+          } > riassunto.md
+          cut -c1-400 riassunto.md | head -c 60000 > riassunto_breve.md
+          cat riassunto_breve.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Commento nella richiesta di unione
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file riassunto_breve.md --edit-last --create-if-none || gh pr comment "${{ github.event.pull_request.number }}" --body-file riassunto_breve.md
+      - name: Esito completo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: esito-prove
+          path: esito_prove.txt
+          if-no-files-found: ignore
