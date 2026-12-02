@@ -223,7 +223,7 @@ class RegoleSulleVociTest(TestCase):
     def entita(self, coe, valore, confermata=True, **altro):
         fascicolo = self.fascicoli[coe]
         file = archivio.FileCaricato.objects.create(
-            fascicolo=fascicolo, percorso_originale=f"visura_{coe}_{valore}.pdf", impronta="0" * 64, dimensione=1,
+            fascicolo=fascicolo, percorso_originale=f"visura_{coe}_{archivio.FileCaricato.objects.count()}.pdf", impronta="0" * 64, dimensione=1,
         )
         return EntitaEstratta.objects.create(
             file=file, elaborazione=Elaborazione.objects.create(file=file), voce=self.voce, etichetta="amministratore",
