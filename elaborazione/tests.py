@@ -419,6 +419,70 @@ class CodaTest(ConFile):
         indirizzo = reverse(f"elaborazione:{nome}", args=argomenti)
         return self.client.post(indirizzo, dati) if dati else self.client.get(indirizzo)
 
+    def test_il_revisore_corregge_e_aggiunge_le_entita_e_resta_traccia(self):
+        from archivio.models import Evento
+
+        file = self.carica("Verbale. Amministratore Unico: Mario Rossi. Socio: Luigi Verdi. Capitale 25.500,00", coe="12345")
+        coda.esegui(lettori=[LettoreFinto([("AMMINISTRATORE", "Luigi Verdi"), ("SOCIO", "Luigi Verdi"), ("RICAVI", "25.500,00")])])
+        sbagliato, socio, capitale = (self.entita(file, codice) for codice in ("AMMINISTRATORE", "SOCIO", "RICAVI"))
+        societa = anagrafica.trova(self.coe, "12345")
+        self.assertEqual(sbagliato.soggetto, societa)
+
+        def modulo(**cambi):
+            """Ciò che invia la pagina: per ogni entità con la spunta, i suoi campi così come sono mostrati."""
+            dati = {"azione": "conserva", "entita": []}
+            for e in EntitaEstratta.objects.filter(file=file, ritirata=False):
+                dati["entita"].append(e.pk)
+                dati.update({
+                    f"e{e.pk}_voce": e.voce_id or "", f"e{e.pk}_etichetta": "" if e.voce_id else e.etichetta,
+                    f"e{e.pk}_valore": e.valore, f"e{e.pk}_periodo": e.periodo, f"e{e.pk}_societa": e.soggetto_id or "",
+                })
+            dati.update(cambi)
+            return dati
+
+        # la pagina mostra i campi da correggere e la riga per aggiungere
+        pagina = self.pagina(self.anna, "file", file.pk)
+        self.assertContains(pagina, f'name="e{sbagliato.pk}_valore" value="Luigi Verdi"')
+        self.assertContains(pagina, 'name="nuova_valore"')
+
+        # corregge l'amministratore, sposta il capitale fuori catalogo, aggiunge un dato che mancava
+        self.pagina(self.anna, "file", file.pk, **modulo(**{
+            f"e{sbagliato.pk}_valore": "Mario  Rossi",
+            f"e{capitale.pk}_voce": "", f"e{capitale.pk}_etichetta": "capitale sociale",
+            "nuova_etichetta": "quota del socio", "nuova_valore": "49%", "nuova_societa": societa.pk, "nuova_pagina": "1",
+        }))
+        sbagliato.refresh_from_db(); socio.refresh_from_db(); capitale.refresh_from_db()
+        self.assertEqual((sbagliato.valore, sbagliato.fonte, sbagliato.confermata, sbagliato.verificata),
+                         ("Mario Rossi", models.DA_PERSONA, True, True))
+        self.assertEqual((capitale.voce, capitale.etichetta, capitale.valore, capitale.fonte),
+                         (None, "capitale sociale", "25.500,00", models.DA_PERSONA))
+        # ciò che non è stato toccato resta di chi l'ha letto, ed è solo confermato
+        self.assertEqual((socio.valore, socio.fonte, socio.confermata), ("Luigi Verdi", models.DA_MODELLO, True))
+        aggiunta = EntitaEstratta.objects.get(file=file, etichetta="quota del socio")
+        self.assertEqual((aggiunta.valore, aggiunta.fonte, aggiunta.confermata, aggiunta.soggetto, aggiunta.pagina, aggiunta.verificata),
+                         ("49%", models.DA_PERSONA, True, societa, 1, False))
+        self.assertEqual(self.stato(file), archivio.FILE_ELABORATO)
+        # nel registro del fascicolo resta il valore di prima
+        corretta = Evento.objects.filter(fascicolo=file.fascicolo, azione="entità corretta").order_by("pk")
+        self.assertEqual(corretta.count(), 2)
+        self.assertIn("era «AMMINISTRATORE» = «Luigi Verdi»; ora «AMMINISTRATORE» = «Mario Rossi»", corretta[0].dettaglio)
+        self.assertEqual(corretta[0].utente, self.anna)
+        self.assertEqual(Evento.objects.filter(fascicolo=file.fascicolo, azione="entità aggiunta").count(), 1)
+        # la scheda usa il valore corretto
+        scheda = {riga["voce"].codice: riga for riga in coda.scheda_del_soggetto(societa, self.anna)}
+        self.assertEqual([e.valore for e in scheda["AMMINISTRATORE"]["valori"]], ["Mario Rossi"])
+        self.assertTrue(scheda["RICAVI"]["mancante"])
+
+        # un valore vuoto in una riga conservata non salva nulla; senza spunta la riga è scartata e non corretta
+        vuoto = self.pagina(self.anna, "file", file.pk, **modulo(**{f"e{socio.pk}_valore": " "}))
+        self.assertEqual(vuoto.status_code, 302)
+        self.assertEqual(EntitaEstratta.objects.get(pk=socio.pk).valore, "Luigi Verdi")
+        dati = modulo(**{f"e{socio.pk}_valore": "Altro Nome"})
+        dati["entita"].remove(socio.pk)
+        self.pagina(self.anna, "file", file.pk, **dati)
+        socio.refresh_from_db()
+        self.assertEqual((socio.ritirata, socio.valore), (True, "Luigi Verdi"))
+
     def test_un_valore_che_non_compare_nel_testo_non_e_utilizzabile(self):
         file = self.carica("Amministratore Mario Rossi.", coe="12345")
         coda.esegui(lettori=[LettoreFinto([("AMMINISTRATORE", "Mario Rossi"), ("SOCIO", "Luigi Verdi")])])

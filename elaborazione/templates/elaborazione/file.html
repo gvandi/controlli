@@ -10,6 +10,12 @@
   .ok { color: #1e6b3a; } .avviso { color: #a12622; }
   pre { white-space: pre-wrap; background: var(--sfondo); padding: 0.6rem; border-radius: 4px; max-height: 24rem; overflow: auto; }
   tr.ritirata td { text-decoration: line-through; color: #888; }
+  /* le righe delle entità si correggono sul posto: campi stretti, uno sotto l'altro nella colonna della voce */
+  .dati td input[type=text], .dati td input[type=number], .dati td select { font: inherit; padding: 0.2rem 0.35rem; margin: 0 0 0.2rem; width: 100%; min-width: 7rem; box-sizing: border-box; }
+  .dati td input.periodo { width: 6rem; min-width: 0; }
+  .dati td input.pagina { width: 4rem; min-width: 0; }
+  .dati td select.voce { min-width: 9rem; }
+  tr.nuova td { background: #f7f9fb; }
   /* Arrivando da un dato "non verificato": la riga o il riquadro da controllare è evidenziato */
   tr:target td { background: #fdf6e3; }
   .scheda:target { outline: 2px solid #e6cf9c; }
@@ -75,7 +81,7 @@
 <div class="scheda" id="documento">
   <h2>{% translate "Documento e parti" %}</h2>
   <p class="tenue">
-    {% translate "Il modello ha riconosciuto in questo file un documento commerciale. Controlla i dati e il ruolo di ogni parte: entrano nell'analisi solo dopo la tua conferma." %}
+    {% translate "Il modello ha riconosciuto in questo file un documento commerciale. Controlla i dati e il ruolo di ogni parte: mittente e destinatario diventano un rapporto nell'analisi di rete, segnato «non verificato» finché non confermi. Questo riquadro compare solo per fatture, DDT e simili: un verbale o un bilancio hanno solo l'elenco delle entità." %}
     {% if documento.confermato %}<span class="ok">{% translate "Già confermato." %}</span>{% elif documento.ritirato %}<span class="avviso">{% translate "Scartato." %}</span>{% else %}<span class="avviso">{% translate "Da confermare." %}</span>{% endif %}
   </p>
   {% if puo_rivedere %}
@@ -103,7 +109,7 @@
             </select>
             {% if not parte.ruolo and parte.ruolo_proposto %}<br><span class="avviso">{% translate "proposto:" %} {{ parte.ruolo_proposto }}</span>{% endif %}
           </td>
-          <td>{{ parte.denominazione }}</td>
+          <td><input type="text" name="nome_{{ parte.pk }}" value="{{ parte.denominazione }}" maxlength="300" aria-label="{% translate 'Nome nel documento' %}"></td>
           <td>{{ parte.identificativo|default:"-" }}</td>
           <td>
             <select name="soggetto_{{ parte.pk }}">
@@ -143,13 +149,32 @@
         <tr id="entita-{{ e.pk }}"{% if e.ritirata %} class="ritirata"{% endif %}>
           {% if puo_rivedere %}<td>{% if not e.ritirata %}<input type="checkbox" name="entita" value="{{ e.pk }}" style="width:auto" checked>{% endif %}</td>{% endif %}
           <td>{% if e.pagina and originale == "application/pdf" %}<button type="button" class="secondario" data-vai-pagina="{{ e.pagina }}" title="{% translate 'Mostra questa pagina nel documento originale' %}">{{ e.pagina }}</button>{% else %}{{ e.pagina|default:"-" }}{% endif %}</td>
-          <td>
-            {% if e.voce %}<strong>{{ e.voce.codice }}</strong>{% else %}{{ e.etichetta }} <span class="tenue">({% translate "fuori catalogo" %})</span>{% endif %}
-            {% if e.periodo %}<span class="tenue">{{ e.periodo }}</span>{% endif %}
-          </td>
-          <td title="{{ e.citazione }}">{{ e.valore }}</td>
-          <td class="tenue">{{ e.evento }}</td>
-          <td>{{ e.soggetto|default:"-" }}</td>
+          {% if puo_rivedere and not e.ritirata and e.fonte != da_documento and file.stato != "annullato" %}
+            <td>
+              <select name="e{{ e.pk }}_voce" class="voce" aria-label="{% translate 'Voce del catalogo' %}">
+                <option value="">{% translate "— fuori catalogo —" %}</option>
+                {% for voce in voci %}<option value="{{ voce.pk }}"{% if voce.pk == e.voce_id %} selected{% endif %} title="{{ voce.descrizione }}">{{ voce.codice }}</option>{% endfor %}
+              </select>
+              <input type="text" name="e{{ e.pk }}_etichetta" value="{% if not e.voce %}{{ e.etichetta }}{% endif %}" maxlength="120" class="etichetta" placeholder="{% translate 'etichetta, se fuori catalogo' %}" aria-label="{% translate 'Etichetta' %}">
+              <input type="text" name="e{{ e.pk }}_periodo" value="{{ e.periodo }}" maxlength="20" class="periodo" placeholder="{% translate 'periodo' %}" aria-label="{% translate 'Periodo' %}">
+            </td>
+            <td title="{{ e.citazione }}"><input type="text" name="e{{ e.pk }}_valore" value="{{ e.valore }}" maxlength="500" aria-label="{% translate 'Valore' %}"></td>
+            <td class="tenue">{{ e.evento }}</td>
+            <td>
+              <select name="e{{ e.pk }}_societa" aria-label="{% translate 'Società' %}">
+                <option value="">{% translate "— nessuna —" %}</option>
+                {% for numero, etichetta in soggetti_del_file %}<option value="{{ numero }}"{% if numero == e.soggetto_id %} selected{% endif %}>{{ etichetta }}</option>{% endfor %}
+              </select>
+            </td>
+          {% else %}
+            <td>
+              {% if e.voce %}<strong>{{ e.voce.codice }}</strong>{% else %}{{ e.etichetta }} <span class="tenue">({% translate "fuori catalogo" %})</span>{% endif %}
+              {% if e.periodo %}<span class="tenue">{{ e.periodo }}</span>{% endif %}
+            </td>
+            <td title="{{ e.citazione }}">{{ e.valore }}</td>
+            <td class="tenue">{{ e.evento }}</td>
+            <td>{{ e.soggetto|default:"-" }}</td>
+          {% endif %}
           <td>{{ e.fonte }}</td>
           <td>
             {% if e.ritirata %}{% translate "scartata" %}
@@ -164,9 +189,33 @@
       {% empty %}
         <tr><td colspan="8" class="tenue">{% translate "Nessuna entità: il file non è ancora stato elaborato, oppure non conteneva nulla di riconoscibile." %}</td></tr>
       {% endfor %}
+      {% if puo_rivedere and elaborazioni and file.stato != "annullato" %}
+        <tr class="nuova">
+          <td class="tenue">+</td>
+          <td><input type="number" name="nuova_pagina" min="1" class="pagina" placeholder="{% translate 'pag.' %}" aria-label="{% translate 'Pagina' %}"></td>
+          <td>
+            <select name="nuova_voce" class="voce" aria-label="{% translate 'Voce del catalogo' %}">
+              <option value="">{% translate "— fuori catalogo —" %}</option>
+              {% for voce in voci %}<option value="{{ voce.pk }}" title="{{ voce.descrizione }}">{{ voce.codice }}</option>{% endfor %}
+            </select>
+            <input type="text" name="nuova_etichetta" maxlength="120" class="etichetta" placeholder="{% translate 'etichetta, se fuori catalogo' %}" aria-label="{% translate 'Etichetta' %}">
+            <input type="text" name="nuova_periodo" maxlength="20" class="periodo" placeholder="{% translate 'periodo' %}" aria-label="{% translate 'Periodo' %}">
+          </td>
+          <td><input type="text" name="nuova_valore" maxlength="500" placeholder="{% translate 'valore di un dato che manca' %}" aria-label="{% translate 'Valore' %}"></td>
+          <td></td>
+          <td>
+            <select name="nuova_societa" aria-label="{% translate 'Società' %}">
+              <option value="">{% translate "— nessuna —" %}</option>
+              {% for numero, etichetta in soggetti_del_file %}<option value="{{ numero }}"{% if forloop.first %} selected{% endif %}>{{ etichetta }}</option>{% endfor %}
+            </select>
+          </td>
+          <td class="tenue">persona</td>
+          <td class="tenue">{% translate "Per aggiungere un dato che il programma non ha letto: scrivi il valore. Per più dati, chiudi e riapri la revisione." %}</td>
+        </tr>
+      {% endif %}
     </table>
     {% if puo_rivedere %}{% if entita or documento %}
-      <p class="tenue">{% translate "Togli la spunta alle entità da non conservare. Quelle senza spunta vengono scartate: restano in elenco barrate e si possono ripristinare." %}</p>
+      <p class="tenue">{% translate "Ogni riga si può correggere: voce, valore, periodo e società. Togli la spunta alle entità da non conservare: vengono scartate, restano in elenco barrate e si possono ripristinare. Con la spunta l'entità è confermata e descrive la società; senza, non entra da nessuna parte. Le correzioni restano nel registro del fascicolo con il valore di prima." %}</p>
       <p><button type="submit" name="azione" value="conserva">{% translate "Conserva le selezionate e chiudi la revisione" %}</button></p>
     {% endif %}{% endif %}
 </div>

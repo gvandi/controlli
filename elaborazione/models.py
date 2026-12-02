@@ -46,6 +46,7 @@ TIPI_VALORE = ("testo", "identificativo", "data", "importo", "numero", "luogo")
 DA_REGOLA = "regola"    # letta nel testo da un'espressione fissa
 DA_MODELLO = "modello"  # proposta dal modello linguistico
 DA_DOCUMENTO = "documento"  # ricavata da una parte di un documento confermato da una persona
+DA_PERSONA = "persona"  # scritta o corretta dal revisore: il programma e il modello non c'entrano più
 
 # Da dove viene il testo di una pagina
 TESTO_DIRETTO = "diretto"  # il file era già testo
