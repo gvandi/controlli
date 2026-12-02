@@ -1,13 +1,15 @@
 {% load i18n %}
 {% comment %}
   Avviso "dati non aggiornati": ciò che chat, mappa, classifica e spazio degli indici stanno usando non è
-  ciò che l'archivio darebbe ora. Vuole: stato (grafo.dati_reali.stato_dei_dati(), o None) e puo_lanciare.
+  ciò che l'archivio darebbe ora, oppure (stato.regole_cambiate) le regole o i dati su cui lavorano sono cambiati. Vuole: stato (grafo.dati_reali.stato_dei_dati(), o None) e puo_lanciare.
   Non mostra nulla se i dati sono aggiornati, se non c'è ancora nulla da calcolare, o se lo stato non è noto.
 {% endcomment %}
 {% if stato and not stato.vuoto and not stato.aggiornati %}
 <div class="dati-non-aggiornati" role="status" style="border: 1px solid #e6cf9c; background: #fdf6e3; border-radius: 4px; padding: 0.6rem 0.9rem; margin: 0 0 1rem;">
   <p style="margin: 0 0 0.3rem"><strong>{% translate "I dati dell'analisi non sono aggiornati." %}</strong>
-    {% if stato.mai_calcolati %}
+    {% if stato.regole_cambiate %}
+      {% translate "Dall'ultimo calcolo è cambiata una regola di rischio, oppure è stato confermato o corretto un dato su cui una regola lavora (per esempio un amministratore o un socio): l'indice a regole che vedi è quello di prima." %}
+    {% elif stato.mai_calcolati %}
       {% blocktranslate with s=stato.societa_ora r=stato.rapporti_ora %}L'archivio contiene {{ s }} società e {{ r }} rapporti fra società, ma su questi dati non è ancora stato fatto nessun calcolo: chat, mappa e classifica non li vedono.{% endblocktranslate %}
     {% else %}
       {% blocktranslate with s=stato.societa_ora r=stato.rapporti_ora si=stato.societa_in_uso ri=stato.rapporti_in_uso n=stato.numero_in_uso %}L'archivio ha ora {{ s }} società e {{ r }} rapporti; chat, mappa e classifica usano ancora i dati n. {{ n }}, con {{ si }} società e {{ ri }} rapporti. Anche a numeri uguali qualcosa è cambiato: un documento confermato, un nome, un dato dell'anagrafica.{% endblocktranslate %}

@@ -86,6 +86,7 @@
           {% translate "attività che comincia per" %} <strong>{{ regola.prefissi_attivita|default:"(qualsiasi)" }}</strong>;
           {% translate "classe di dipendenti" %} <strong>{{ regola.classi_dipendenti|default:"(qualsiasi)" }}</strong>;
           {% translate "classe di fatturato" %} <strong>{{ regola.classi_fatturato|default:"(qualsiasi)" }}</strong>.
+          {% if regola.voce_id %}{% blocktranslate with v=regola.voce.descrizione n=regola.minimo_altre %}Inoltre: «{{ v }}» ha lo stesso valore di almeno {{ n }} altre società (contano solo i dati confermati da una persona).{% endblocktranslate %}{% endif %}
           {% translate "Sugli assi i valori richiesti dalla regola sono in rosso." %}
         </p>
       {% else %}
