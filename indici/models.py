@@ -10,6 +10,13 @@ decodifiche: attività economica, classe di dipendenti, classe di fatturato.
              commercio (attività che cominciano per 46.1 o 47)
              -> falsa_fatturazione, peso 0,60
 
+DALLA DECISIONE n. 107 una regola può appoggiarsi anche a una VOCE DEL CATALOGO delle entità
+lette nei documenti: scatta quando il valore di quella voce è in comune con almeno
+"minimo_altre" altre società (indici/condivisione.py). Contano solo le entità confermate da una
+persona. Le condizioni compilate valgono tutte insieme: classi e voce si possono combinare.
+
+    Esempio: stesso amministratore di almeno 2 altre società -> triangolazione, peso 0,50
+
 Le regole stanno in questa tabella e le gestisce il Configuratore: non sono nel codice.
 L'indice che ne risulta è un calcolo a sé, distinto dal punteggio della GNN: una
 regola è un indicatore dichiarato da una persona, non qualcosa che il modello ha
@@ -39,6 +46,14 @@ class RegolaDiRischio(models.Model):
     )
     classi_fatturato = models.CharField(
         max_length=255, blank=True, default="", help_text="Codici delle classi di fatturato. Esempio: F1, F2, F3",
+    )
+    voce = models.ForeignKey(
+        "elaborazione.VoceCatalogo", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+        help_text="Voce del catalogo delle entità. Se indicata, la regola scatta quando il valore di questa voce è lo stesso di altre società (stesso amministratore, stesso socio, stessa sede).",
+    )
+    minimo_altre = models.PositiveSmallIntegerField(
+        default=1, validators=[MinValueValidator(1)],
+        help_text="Con quante ALTRE società, almeno, il valore deve essere in comune. Vale solo se è indicata una voce.",
     )
     attiva = models.BooleanField(default=True)
     note = models.TextField(blank=True, default="")

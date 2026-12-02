@@ -111,9 +111,9 @@ def home(request):
     if contesto["puo_vedere_i_lavori"]:
         contesto["storico"], contesto["lavori_in_attivita"] = lavori.storico(20)
     # L'avviso "dati non aggiornati", la ricerca "che cosa vuoi fare?" e i suggerimenti (n. 102)
-    from grafo import dati_reali
+    from indici import calcolo as calcolo_indici
 
-    contesto["stato_dei_dati"] = dati_reali.stato_per_le_pagine() if puo_vedere_l_archivio else None
+    contesto["stato_dei_dati"] = calcolo_indici.stato_per_le_pagine() if puo_vedere_l_archivio else None
     contesto["puo_lanciare"] = puo_lanciare
     contesto["guida"] = guida.voci(utente)
     # "Da dove cominciare": una riga per cosa da fare. Il numero sul bottone "Da fare" conta le righe
@@ -149,13 +149,13 @@ def apri_da_fare(request):
     è stata fatta, o la situazione è cambiata) riporta alla pagina iniziale.
     Il ricordo vale per questo accesso: al prossimo, ciò che è ancora da fare torna a contare.
     """
-    from grafo import dati_reali
+    from indici import calcolo as calcolo_indici
 
     utente, chiave = request.user, request.GET.get("chiave", "")
     puo_vedere_l_archivio, puo_lanciare = utente.has_perm("archivio.view_fascicolo"), utente.has_perm("lavori.lancia_lavori")
     righe = guida.suggerimenti(
         utente, _da_fare(utente) if puo_vedere_l_archivio else None,
-        dati_reali.stato_per_le_pagine() if puo_vedere_l_archivio else None,
+        calcolo_indici.stato_per_le_pagine() if puo_vedere_l_archivio else None,
         bool(lavori.tipi_serviti()) if puo_lanciare else True,
     )
     riga = next((voce for voce in righe if chiave and voce["chiave"] == chiave), None)

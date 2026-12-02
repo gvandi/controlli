@@ -17,7 +17,8 @@ import types
 
 from grafo import interrogazione, servizio_mcp
 from archivio import servizi as servizi_archivio
-from indici import allineamento, calcolo, classifica, importazione, spazio
+from elaborazione.models import Elaborazione, EntitaEstratta, VoceCatalogo
+from indici import allineamento, calcolo, classifica, condivisione, importazione, spazio
 from indici.models import RegolaDiRischio
 from soggetti import servizi as anagrafica
 from soggetti.models import DatiPerPeriodo
@@ -198,6 +199,121 @@ class IndiciTest(TestCase):
         self.assertNotEqual(calcolo.esegui()["versione_dati"], resoconto["versione_dati"])
         self.assertEqual(grafo.Esecuzione.objects.count(), 2)
         self.assertEqual(grafo.PunteggioRischio.objects.filter(sopra_soglia=True).count(), 1 + 2)
+
+
+class RegoleSulleVociTest(TestCase):
+    """Una regola che si appoggia a una voce del catalogo: lo stesso valore di altre società (n. 107)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("carica_decodifiche", stdout=StringIO())
+        call_command("carica_catalogo", stdout=StringIO())
+        call_command("carica_regole", stdout=StringIO())
+        cls.coe = TipoIdentificativo.objects.get(codice="COE")
+        importazione.importa(
+            "coe;periodo;denominazione;ateco;dipendenti;fatturato\n"
+            "10000;2025;Alfa S.r.l.;47.26;0;350.000,00\n"
+            "20000;2025;Beta S.r.l.;46.19;3;90.000,00\n"
+            "30000;2025;Gamma S.r.l.;62.01;5;200.000,00\n"
+            "40000;2025;Delta S.r.l.;47.11;2;80.000,00\n"
+        )
+        cls.voce = VoceCatalogo.objects.get(codice="AMMINISTRATORE")
+        cls.fascicoli = {coe: servizi_archivio.acquisisci_azienda(cls.coe, coe) for coe in ("10000", "20000", "30000", "40000")}
+
+    def entita(self, coe, valore, confermata=True, **altro):
+        fascicolo = self.fascicoli[coe]
+        file = archivio.FileCaricato.objects.create(
+            fascicolo=fascicolo, percorso_originale=f"visura_{coe}_{archivio.FileCaricato.objects.count()}.pdf", impronta="0" * 64, dimensione=1,
+        )
+        return EntitaEstratta.objects.create(
+            file=file, elaborazione=Elaborazione.objects.create(file=file), voce=self.voce, etichetta="amministratore",
+            valore=valore, soggetto=fascicolo.soggetto, confermata=confermata, **altro,
+        )
+
+    def numero(self, coe):
+        return self.fascicoli[coe].soggetto.pk
+
+    def regola(self, **altro):
+        valori = {"codice": "AMM", "descrizione": "Stesso amministratore", "tipo": "triangolazione", "peso": "0.50",
+                  "voce": self.voce, "minimo_altre": 2}
+        return RegolaDiRischio.objects.create(**{**valori, **altro})
+
+    def test_la_regola_d_esempio_e_caricata_spenta(self):
+        esempio = RegolaDiRischio.objects.get(codice="STESSO_AMMINISTRATORE")
+        self.assertEqual((esempio.voce, esempio.minimo_altre, esempio.attiva), (self.voce, 2, False))
+
+    def test_due_valori_sono_lo_stesso_a_meno_di_come_sono_scritti(self):
+        self.assertEqual(condivisione.chiave("Rossi  Mario"), condivisione.chiave("MARIO ROSSI."))
+        self.assertEqual(condivisione.chiave("Niccolò D'Angelo"), condivisione.chiave("d angelo niccolo"))
+        self.assertNotEqual(condivisione.chiave("Mario Rossi"), condivisione.chiave("Maria Rossi"))
+        self.assertEqual(condivisione.chiave(" .,- "), "")
+
+    def test_scatta_solo_con_abbastanza_altre_societa_e_solo_su_entita_confermate(self):
+        regola = self.regola()
+        self.entita("10000", "Rossi Mario")
+        self.entita("20000", "MARIO ROSSI")
+        self.entita("30000", "Mario Rossi", confermata=False)   # letta dal modello, nessuno l'ha confermata
+        self.entita("40000", "Bianchi Anna")
+        self.assertEqual(condivisione.calcola([regola]), {regola.pk: {}})   # in comune con una sola altra: ne servono 2
+
+        terza = self.entita("30000", "Mario Rossi")
+        comuni = condivisione.calcola([regola])[regola.pk]
+        self.assertEqual(set(comuni), {self.numero("10000"), self.numero("20000"), self.numero("30000")})
+        self.assertEqual(
+            comuni[self.numero("10000")], [{"valore": "Rossi Mario", "altre": sorted([self.numero("20000"), self.numero("30000")])}],
+        )
+        self.assertTrue(calcolo.scatta(regola, None, comuni[self.numero("10000")]))
+        self.assertFalse(calcolo.scatta(regola, None, comuni.get(self.numero("40000"))))
+
+        # un'entità scartata, di un file annullato o di un fascicolo riservato a un'indagine non conta
+        terza.ritirata = True
+        terza.save()
+        self.assertEqual(condivisione.calcola([regola]), {regola.pk: {}})
+        terza.ritirata = False
+        terza.save()
+        archivio.FileCaricato.objects.filter(pk=terza.file_id).update(stato=archivio.FILE_ANNULLATO)
+        self.assertEqual(condivisione.calcola([regola]), {regola.pk: {}})
+
+    def test_le_condizioni_sulle_classi_e_sulla_voce_valgono_insieme(self):
+        for coe in ("10000", "20000", "30000"):
+            self.entita(coe, "Rossi Mario")
+        regola = self.regola(minimo_altre=1, prefissi_attivita="47")
+        comuni = condivisione.calcola([regola])[regola.pk]
+        dato = lambda coe: DatiPerPeriodo.objects.get(soggetto=self.fascicoli[coe].soggetto)
+        self.assertTrue(calcolo.scatta(regola, calcolo.descrivi(dato("10000")), comuni.get(self.numero("10000"))))
+        self.assertFalse(calcolo.scatta(regola, calcolo.descrivi(dato("20000")), comuni.get(self.numero("20000"))))  # non è commercio al dettaglio
+        self.assertFalse(calcolo.scatta(regola, calcolo.descrivi(dato("40000")), comuni.get(self.numero("40000"))))  # nessun valore in comune
+        self.assertFalse(calcolo.scatta(regola, None, comuni.get(self.numero("10000"))))  # senza dati per periodo le classi non valgono
+
+    def test_l_indice_segnala_le_societa_e_la_spiegazione_dice_con_chi(self):
+        regola = self.regola()
+        for coe in ("10000", "20000", "30000"):
+            self.entita(coe, "Rossi Mario")
+        resoconto = calcolo.esegui()
+        self.assertEqual((resoconto["aziende"], resoconto["segnalate"], resoconto["regole"]), (4, 3, 2))
+        esecuzione = resoconto["esecuzione"]
+        alfa = grafo.Soggetto.objects.get(riferimento=f"ANAG-{self.numero('10000')}")
+        punteggio = grafo.PunteggioRischio.objects.get(esecuzione=esecuzione, soggetto=alfa, tipo="triangolazione")
+        self.assertEqual((punteggio.punteggio, punteggio.sopra_soglia), (0.5, True))
+        descrizione = grafo.Spiegazione.objects.get(
+            esecuzione=esecuzione, soggetto=alfa, tipo="triangolazione"
+        ).dati["features"][0]["descrizione"]
+        for atteso in ("Regola AMM", "AMMINISTRATORE", "«Rossi Mario» in comune con 2 altre società", "Beta S.r.l.", "Gamma S.r.l."):
+            self.assertIn(atteso, descrizione)
+        # anche lo spazio degli indici e la classifica vedono la regola scattata
+        punti = {p["n"]: p for p in spazio.costruisci(regola)["punti"]}
+        self.assertTrue(punti[self.numero("10000")]["scatta"])
+        self.assertFalse(punti[self.numero("40000")]["scatta"])
+
+        # i dati restano "aggiornati" finché non cambia una regola o un valore confermato su cui lavora
+        self.assertTrue(calcolo.stato_per_le_pagine()["aggiornati"])
+        self.entita("40000", "Rossi Mario")
+        stato = calcolo.stato_per_le_pagine()
+        self.assertEqual((stato["aggiornati"], stato["regole_cambiate"]), (False, True))
+        self.assertEqual(calcolo.esegui()["segnalate"], 4)
+        self.assertTrue(calcolo.stato_per_le_pagine()["aggiornati"])
+        RegolaDiRischio.objects.filter(pk=regola.pk).update(minimo_altre=5)
+        self.assertTrue(calcolo.stato_per_le_pagine()["regole_cambiate"])
 
 
 class SpazioTest(TestCase):

@@ -49,6 +49,7 @@ from soggetti import servizi as anagrafica
 from soggetti.models import DatiPerPeriodo
 
 from . import calcolo
+from . import condivisione
 from .models import RegolaDiRischio
 
 SOGLIA_Z = 2.5
@@ -137,6 +138,12 @@ def costruisci(regola=None):
     for dato in righe.order_by("periodo"):
         recenti[dato.soggetto_id] = dato
 
+    # le regole che si appoggiano a una voce del catalogo: chi ha quel valore in comune con altre
+    comuni = condivisione.calcola(attive + ([regola] if regola is not None else []))
+
+    def scatta(una, caratteristiche, soggetto):
+        return calcolo.scatta(una, caratteristiche, comuni.get(una.pk, {}).get(soggetto))
+
     collocati, esclusi = [], 0
     for dato in recenti.values():
         caratteristiche = calcolo.descrivi(dato)
@@ -146,8 +153,8 @@ def costruisci(regola=None):
             continue
         collocati.append({
             "dato": dato, "d": d, "f": f, "divisione": caratteristiche["attivita"][:2],
-            "scatta": regola is not None and calcolo.scatta(regola, caratteristiche),
-            "altre": [r.codice for r in attive if calcolo.scatta(r, caratteristiche)],
+            "scatta": regola is not None and scatta(regola, caratteristiche, dato.soggetto_id),
+            "altre": [r.codice for r in attive if scatta(r, caratteristiche, dato.soggetto_id)],
         })
 
     # Lo scostamento dalle aziende simili: fatturato rispetto al personale
@@ -256,7 +263,11 @@ def racconta(utente, regola="", azienda=""):
         f"Regola {scelta.codice}: {scelta.descrizione}" + ("" if scelta.attiva else " (non attiva)"),
         f"Condizioni: attività che comincia per {scelta.prefissi_attivita or 'qualsiasi'}; "
         f"classe di dipendenti {scelta.classi_dipendenti or 'qualsiasi'}; "
-        f"classe di fatturato {scelta.classi_fatturato or 'qualsiasi'}.",
+        f"classe di fatturato {scelta.classi_fatturato or 'qualsiasi'}."
+        + (
+            f" Inoltre: la voce {scelta.voce.codice} ha lo stesso valore di almeno {scelta.minimo_altre} altre società"
+            " (solo dati confermati da una persona)." if scelta.voce_id else ""
+        ),
     ]
 
     if str(azienda or "").strip():
