@@ -58,13 +58,60 @@ def _documento_dal_modulo(dati, documento):
     parti = {}
     for parte in documento.parti.all():
         soggetto = dati.get(f"soggetto_{parte.pk}", "")
-        parti[parte.pk] = (dati.get(f"ruolo_{parte.pk}", ""), int(soggetto) if soggetto.isdigit() else None)
+        parti[parte.pk] = (
+            dati.get(f"ruolo_{parte.pk}", ""), int(soggetto) if soggetto.isdigit() else None, dati.get(f"nome_{parte.pk}", ""),
+        )
     return {
         "valido": dati.get("documento_valido") == "si",
         "tipo": dati.get("documento_tipo", "").strip().upper(),
         "numero": dati.get("documento_numero", "").strip(),
         "data": data, "totale": importo, "parti": parti,
     }
+
+
+def _pulito(testo, lunghezza):
+    return " ".join(str(testo or "").split())[:lunghezza]
+
+
+def _entita_dal_modulo(dati, prefisso, voci, societa):
+    """
+    Una riga di entità come l'ha scritta il revisore: campi <prefisso>voce, etichetta, valore, periodo,
+    societa. La voce è il numero di una voce del catalogo, oppure vuota: allora vale l'etichetta libera.
+    """
+    voce = voci.get(dati.get(f"{prefisso}voce", ""))
+    scelta = dati.get(f"{prefisso}societa", "")
+    return {
+        "voce": voce, "etichetta": _pulito(dati.get(f"{prefisso}etichetta"), 120),
+        "valore": _pulito(dati.get(f"{prefisso}valore"), 500), "periodo": _pulito(dati.get(f"{prefisso}periodo"), 20),
+        "soggetto": societa.get(scelta),
+    }
+
+
+def _correzioni_dal_modulo(dati, riga, scelte):
+    """
+    Ciò che il revisore ha riscritto nelle entità che conserva, e l'entità che eventualmente
+    aggiunge: (correzioni, nuove) nella forma attesa da coda.chiudi_revisione.
+    Si guardano solo le righe che il modulo ha mostrato da modificare (hanno il campo del valore).
+    """
+    voci = {str(voce.pk): voce for voce in coda.voci_valide()}
+    societa = {str(soggetto.pk): soggetto for soggetto in coda.soggetti_del_file(riga)}
+    correzioni = {}
+    for numero in scelte:
+        if f"e{numero}_valore" not in dati:
+            continue
+        voluta = _entita_dal_modulo(dati, f"e{numero}_", voci, societa)
+        if not voluta["valore"]:
+            raise DatiNonValidi("Un'entità conservata non può avere il valore vuoto: per toglierla, togli la spunta.")
+        correzioni[numero] = voluta
+    nuove = []
+    nuova = _entita_dal_modulo(dati, "nuova_", voci, societa)
+    if nuova["valore"]:
+        if nuova["voce"] is None and not nuova["etichetta"]:
+            raise DatiNonValidi("All'entità da aggiungere serve una voce del catalogo oppure un'etichetta.")
+        pagina = dati.get("nuova_pagina", "")
+        nuova["pagina"] = int(pagina) if pagina.isdigit() and int(pagina) > 0 else None
+        nuove.append(nuova)
+    return correzioni, nuove
 
 
 @login_required
@@ -82,12 +129,13 @@ def file(request, numero):
             try:
                 da_decidere = documento is not None and riga.stato != archivio.FILE_ANNULLATO
                 deciso = _documento_dal_modulo(request.POST, documento) if da_decidere else None
+                correzioni, nuove = _correzioni_dal_modulo(request.POST, riga, scelte)
             except DatiNonValidi as problema:
                 messages.error(request, f"{problema} Nulla è stato salvato.")
                 return redirect("elaborazione:file", numero=riga.pk)
-            conservate, scartate = coda.chiudi_revisione(riga, scelte, deciso)
+            conservate, scartate = coda.chiudi_revisione(riga, scelte, deciso, correzioni, nuove, request.user)
             riga.refresh_from_db()
-            esito = f"Revisione chiusa: {conservate} entità conservate, {scartate} scartate. "
+            esito = f"Revisione chiusa: {conservate} entità conservate, {scartate} scartate{', 1 aggiunta' if nuove else ''}. "
             if deciso:
                 esito += "Documento e ruoli confermati. " if deciso["valido"] else "Documento scartato. "
             if riga.stato == archivio.FILE_ELABORATO:
@@ -119,6 +167,9 @@ def file(request, numero):
         "parti": list(documento.parti.select_related("soggetto").order_by("pk")) if documento else [],
         "soggetti_del_file": [(s.pk, anagrafica.etichetta(s)) for s in coda.soggetti_del_file(riga)],
         "ruoli": models.RUOLI,
+        # per correggere un'entità: le voci del catalogo fra cui scegliere
+        "voci": list(coda.voci_valide()) if puo_rivedere else [],
+        "da_documento": models.DA_DOCUMENTO,
         # L'originale accanto alle entità: "application/pdf", "image/..." oppure None (solo da scaricare)
         # la pagina su cui aprire l'originale, quando si arriva da un dato "non verificato"
         "pagina_iniziale": int(request.GET["pagina"]) if request.GET.get("pagina", "").isdigit() and request.GET["pagina"] != "1" else None,

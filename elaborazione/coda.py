@@ -54,7 +54,7 @@ from django.utils import timezone
 from archivio import caricamento, deposito
 from archivio import models as archivio
 from archivio import servizi as servizi_archivio
-from archivio.models import Fascicolo, FileCaricato
+from archivio.models import Evento, Fascicolo, FileCaricato
 from decodifiche.models import TipoIdentificativo
 from soggetti import servizi as anagrafica
 from soggetti.models import IdentificativoSoggetto, Soggetto
@@ -677,8 +677,10 @@ def soggetti_del_file(file):
 def _rivedi_documento(file, dati):
     """
     Applica al documento del file ciò che il revisore ha deciso:
-        {"valido": bool, "tipo", "numero", "data", "totale", "parti": {numero: (ruolo, numero del soggetto o None)}}
-    Non valido = non è un documento: viene ritirato. Una parte senza ruolo è tolta.
+        {"valido": bool, "tipo", "numero", "data", "totale",
+         "parti": {numero: (ruolo, numero del soggetto o None[, nome nel documento])}}
+    Non valido = non è un documento: viene ritirato. Una parte senza ruolo è tolta. Il nome,
+    se c'è, sostituisce quello letto dal modello (un nome vuoto lascia quello di prima).
     """
     documento = Documento.objects.filter(file=file).first()
     if documento is None:
@@ -693,7 +695,9 @@ def _rivedi_documento(file, dati):
     )
     ammessi = {soggetto.pk for soggetto in soggetti_del_file(file)}
     for parte in documento.parti.all():
-        ruolo, soggetto = dati.get("parti", {}).get(parte.pk, (parte.ruolo, parte.soggetto_id))
+        ruolo, soggetto, *nome = dati.get("parti", {}).get(parte.pk, (parte.ruolo, parte.soggetto_id))
+        if nome and nome[0].strip():
+            parte.denominazione = " ".join(nome[0].split())[:300]
         if ruolo not in models.RUOLI:
             parte.ritirata = True
         else:
@@ -759,8 +763,87 @@ def documenti_del_soggetto(soggetto, utente):
     ]
 
 
-def chiudi_revisione(file, conservate, documento=None):
+def _applica_correzioni(file, correzioni, nuove, utente):
     """
+    Ciò che il revisore ha scritto di suo pugno (vedi chiudi_revisione). Restituisce (quante entità
+    corrette, quante aggiunte). Un'entità corretta o aggiunta ha fonte "persona", così resta
+    distinguibile da ciò che hanno letto le regole e il modello; ogni correzione va nel registro
+    del fascicolo con il valore di prima, perché il dato originale non si perda.
+    Le entità che ripetono il nome di una parte del documento (fonte "documento") non si
+    correggono qui: seguono la parte, e si riscrivono a ogni revisione.
+    """
+    testi = dict(TestoPagina.objects.filter(elaborazione__file=file).values_list("pagina", "testo"))
+
+    def nel_testo(valore, pagina):
+        return regole.compare_nel_testo(valore, testi.get(pagina, "") if pagina else " ".join(testi.values()))
+
+    corrette = 0
+    for entita in EntitaEstratta.objects.filter(file=file, pk__in=list(correzioni), ritirata=False).exclude(
+        fonte=models.DA_DOCUMENTO
+    ).select_related("voce"):
+        voluta = correzioni[entita.pk]
+        voce = voluta.get("voce")
+        if voce is not None and voce.pk == entita.voce_id:
+            etichetta = entita.etichetta          # stessa voce: resta la parola che era nel documento
+        else:
+            etichetta = voce.codice if voce else (voluta.get("etichetta") or entita.etichetta)
+        dopo = {
+            "voce_id": voce.pk if voce else None, "etichetta": etichetta[:120],
+            "valore": voluta["valore"][:500], "periodo": voluta.get("periodo", "")[:20],
+            "soggetto_id": voluta["soggetto"].pk if voluta.get("soggetto") else None,
+        }
+        prima = {campo: getattr(entita, campo) for campo in dopo}
+
+        def uguale(campo):   # gli spazi in più non sono una correzione
+            a, b = prima[campo], dopo[campo]
+            return " ".join(a.split()) == " ".join(b.split()) if isinstance(a, str) and isinstance(b, str) else a == b
+
+        if all(uguale(campo) for campo in dopo):
+            continue
+        dopo = {campo: (prima[campo] if uguale(campo) else valore) for campo, valore in dopo.items()}
+        for campo, valore in dopo.items():
+            setattr(entita, campo, valore)
+        if prima["valore"] != dopo["valore"]:
+            entita.valore_normalizzato = " ".join(dopo["valore"].split())[:500]
+            entita.verificata = nel_testo(dopo["valore"], entita.pagina)
+        entita.fonte = models.DA_PERSONA
+        entita.save()
+        corrette += 1
+        Evento.objects.create(
+            fascicolo=file.fascicolo, utente=utente, azione="entità corretta",
+            dettaglio=(
+                f"{file.percorso_originale}: era «{prima['etichetta']}» = «{prima['valore']}»"
+                f"{' (' + prima['periodo'] + ')' if prima['periodo'] else ''}; "
+                f"ora «{dopo['etichetta']}» = «{dopo['valore']}»{' (' + dopo['periodo'] + ')' if dopo['periodo'] else ''}"
+            )[:500],
+        )
+    aggiunte = 0
+    elaborazione = file.elaborazioni.exclude(esito="errore").order_by("-iniziata_il").first() or file.elaborazioni.order_by("-iniziata_il").first()
+    for nuova in nuove if elaborazione is not None else []:
+        voce = nuova.get("voce")
+        EntitaEstratta.objects.create(
+            elaborazione=elaborazione, file=file, voce=voce,
+            etichetta=(voce.codice if voce else nuova["etichetta"])[:120], valore=nuova["valore"][:500],
+            valore_normalizzato=" ".join(nuova["valore"].split())[:500], pagina=nuova.get("pagina"),
+            periodo=nuova.get("periodo", "")[:20], fonte=models.DA_PERSONA, soggetto=nuova.get("soggetto"),
+            verificata=nel_testo(nuova["valore"], nuova.get("pagina")), confermata=True,
+        )
+        aggiunte += 1
+        Evento.objects.create(
+            fascicolo=file.fascicolo, utente=utente, azione="entità aggiunta",
+            dettaglio=f"{file.percorso_originale}: «{voce.codice if voce else nuova['etichetta']}» = «{nuova['valore']}»"[:500],
+        )
+    return corrette, aggiunte
+
+
+def chiudi_revisione(file, conservate, documento=None, correzioni=None, nuove=None, utente=None):
+    """
+    correzioni: {numero dell'entità: {"voce": VoceCatalogo o None, "etichetta", "valore", "periodo",
+    "soggetto": Soggetto o None}} per le entità conservate che il revisore ha riscritto;
+    nuove: [{"voce", "etichetta", "valore", "periodo", "soggetto", "pagina"}] per quelle che il
+    programma non aveva letto e il revisore aggiunge. Vedi _applica_correzioni.
+
+
     Il revisore ha scelto che cosa tenere: le entità indicate sono confermate (e la
     conferma prevale sul controllo "il valore compare nel testo"), tutte
     le altre del file sono scartate (restano nel registro come ritirate e si possono
@@ -775,6 +858,10 @@ def chiudi_revisione(file, conservate, documento=None):
         vive = EntitaEstratta.objects.filter(file=file, ritirata=False)
         scartate = vive.exclude(pk__in=conservate).update(ritirata=True, da_rivedere=False)
         tenute = vive.filter(pk__in=conservate).update(da_rivedere=False, motivo_revisione="", confermata=True)
+        if correzioni or nuove:
+            _applica_correzioni(
+                file, {n: c for n, c in (correzioni or {}).items() if n in set(conservate)}, nuove or [], utente
+            )
         if documento is not None:
             _rivedi_documento(file, documento)
         if not _qualcosa_da_rivedere(file):
