@@ -130,7 +130,7 @@ def apri_indagine_sulla_societa(utente, soggetto):
 def indagini_della_societa(soggetto, utente):
     """
     Le indagini che riguardano la società FRA QUELLE CHE L'UTENTE PUÒ VEDERE, dalla più recente,
-    ognuna con .irregolarita_della_societa. A chi non è assegnato l'elenco è vuoto: non si
+    ognuna con .irregolarita_della_societa, .senza_rilievi e .senza_rilievi_il. A chi non è assegnato l'elenco è vuoto: non si
     capisce nemmeno che un'indagine esiste.
     """
     indagini = list(
@@ -141,8 +141,13 @@ def indagini_della_societa(soggetto, utente):
     per_indagine = {}
     for riga in Irregolarita.objects.filter(fascicolo__in=indagini, soggetto=soggetto):
         per_indagine.setdefault(riga.fascicolo_id, []).append(riga)
+    esiti = dict(
+        SoggettoInIndagine.objects.filter(fascicolo__in=indagini, soggetto=soggetto, esito=models.ESITO_SENZA_RILIEVI)
+        .values_list("fascicolo_id", "esito_il")
+    )
     for indagine in indagini:
         indagine.irregolarita_della_societa = per_indagine.get(indagine.pk, [])
+        indagine.senza_rilievi, indagine.senza_rilievi_il = indagine.pk in esiti, esiti.get(indagine.pk)
     return indagini
 
 
@@ -150,20 +155,61 @@ def _evento(fascicolo, utente, azione, dettaglio=""):
     Evento.objects.create(fascicolo=fascicolo, utente=utente, azione=azione[:30], dettaglio=dettaglio[:500])
 
 
-def _data(testo):
+def _data(testo, di_che_cosa="dell'irregolarità"):
     try:
         data = datetime.date.fromisoformat((testo or "").strip())
     except ValueError:
-        raise OperazioneNonAmmessa("Indicare la data dell'irregolarità (giorno, mese, anno).") from None
+        raise OperazioneNonAmmessa(f"Indicare la data {di_che_cosa} (giorno, mese, anno).") from None
     if data > datetime.date.today():
-        raise OperazioneNonAmmessa("La data dell'irregolarità non può essere nel futuro.")
+        raise OperazioneNonAmmessa(f"La data {di_che_cosa} non può essere nel futuro.")
     return data
+
+
+def _irregolarita_che_contano(fascicolo, numero_soggetto):
+    return Irregolarita.objects.filter(
+        fascicolo=fascicolo, soggetto_id=numero_soggetto, stato__in=models.STATI_CHE_CONTANO
+    )
+
+
+def segna_esito(fascicolo, numero_riga, esito, data, da):
+    """
+    L'esito del controllo su una società dell'indagine: "senza rilievi" (con la data di chiusura)
+    oppure di nuovo in corso. Non si chiude senza rilievi una società che in questa indagine ha
+    un'irregolarità in lavorazione o definitiva: prima va annullata quella.
+    """
+    _solo_assegnati(fascicolo, da)
+    riga = fascicolo.soggetti_in_indagine.filter(pk=numero_riga).first()
+    if riga is None:
+        raise OperazioneNonAmmessa("Scegliere una società dell'indagine.")
+    esito = _scelta(esito, models.ESITI_DEL_CONTROLLO, "l'esito del controllo")
+    if esito == models.ESITO_SENZA_RILIEVI:
+        if _irregolarita_che_contano(fascicolo, riga.soggetto_id).exists():
+            raise OperazioneNonAmmessa(
+                "Questa società ha un'irregolarità in lavorazione o definitiva in questa indagine: "
+                "il controllo non può chiudersi senza rilievi finché non è annullata."
+            )
+        riga.esito_il = _data(data, "di chiusura del controllo")
+    else:
+        riga.esito_il = None
+    riga.esito = esito
+    riga.save()
+    _evento(fascicolo, da, "esito del controllo", f"{anagrafica.etichetta(riga.soggetto)}: {riga.get_esito_display().lower()}")
+    return riga
 
 
 def _scelta(valore, scelte, che_cosa):
     if valore not in dict(scelte):
         raise OperazioneNonAmmessa(f"Scegliere {che_cosa}.")
     return valore
+
+
+def _non_chiuso_senza_rilievi(fascicolo, numero_soggetto, stato):
+    """Un'irregolarità che conta e l'esito "senza rilievi" non stanno insieme nella stessa indagine."""
+    chiuso = fascicolo.soggetti_in_indagine.filter(soggetto_id=numero_soggetto, esito=models.ESITO_SENZA_RILIEVI)
+    if stato in models.STATI_CHE_CONTANO and chiuso.exists():
+        raise OperazioneNonAmmessa(
+            "Per questa società il controllo risulta chiuso senza rilievi: riportalo prima a «controllo in corso»."
+        )
 
 
 def registra_irregolarita(fascicolo, numero_soggetto, tipo, data, stato, note, da):
@@ -183,6 +229,7 @@ def registra_irregolarita(fascicolo, numero_soggetto, tipo, data, stato, note, d
         raise OperazioneNonAmmessa(
             "Per questa società l'indagine ha già un'irregolarità di questo tipo: aggiorna quella."
         )
+    _non_chiuso_senza_rilievi(fascicolo, numero_soggetto, stato)
     irregolarita = Irregolarita.objects.create(
         fascicolo=fascicolo, soggetto_id=numero_soggetto, tipo=tipo, data=data, stato=stato,
         note=(note or "").strip(), registrata_da=da,
@@ -198,6 +245,7 @@ def aggiorna_irregolarita(fascicolo, numero, data, stato, note, da):
     if irregolarita is None:
         raise OperazioneNonAmmessa("Irregolarità non trovata in questa indagine.")
     prima = irregolarita.get_stato_display().lower()
+    _non_chiuso_senza_rilievi(fascicolo, irregolarita.soggetto_id, stato)
     irregolarita.stato = _scelta(stato, models.STATI_IRREGOLARITA, "lo stato")
     irregolarita.data = _data(data)
     irregolarita.note = (note or "").strip()
@@ -224,6 +272,9 @@ def cerca_indagini(fascicoli, cerca="", tipo="", stato=""):
         if cifre and cifre != cerca:
             filtro |= Q(soggetti_in_indagine__soggetto__identificativi__valore_normalizzato__icontains=cifre)
         fascicoli = fascicoli.filter(filtro)
+    if tipo == models.ESITO_SENZA_RILIEVI:
+        # le indagini in cui il controllo su almeno una società si è chiuso senza rilievi
+        return fascicoli.filter(soggetti_in_indagine__esito=models.ESITO_SENZA_RILIEVI).distinct()
     if tipo or stato:
         righe = Irregolarita.objects.all()
         if tipo:

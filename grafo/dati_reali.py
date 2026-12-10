@@ -1,6 +1,6 @@
 # >>> NOVITA (generato da aggiorna_intestazioni.py da NOVITA.md: non modificare a mano)
 #
-#   dati_reali.py  -  app grafo, VERSIONE 40
+#   dati_reali.py  -  app grafo, VERSIONE 41
 #
 #   NOVITÀ RISPETTO ALLA VERSIONE 12  ([NN] = versione che ha introdotto la novità)
 #   Parte del registro: calcolo
@@ -87,6 +87,10 @@
 #        società «ispezionata»; quelle in lavorazione entrano con visibile = falso, per il solo
 #        addestramento; le annullate non entrano. Una società con un'irregolarità è un nodo
 #        anche senza documenti. Un cambio di stato dà una nuova fotografia.
+#   [41] La fotografia dei dati reali porta anche i controlli chiusi senza rilievi
+#        (dati_reali.senza_rilievi_dall_archivio): la società risulta «ispezionata» senza
+#        irregolarità, cioè «verificata senza rilievi», ed è un nodo anche senza documenti. Sono
+#        gli esempi negativi per l'addestramento.
 #
 # <<< NOVITA
 """
@@ -342,6 +346,16 @@ def irregolarita_dall_archivio():
     return esito
 
 
+def senza_rilievi_dall_archivio():
+    """
+    Le società per cui un controllo si è chiuso senza rilievi (DECISIONI.md, n. 110): numeri dei
+    soggetti in anagrafica. Sono gli esempi negativi dell'addestramento: controllate e in regola.
+    """
+    return set(
+        archivio.SoggettoInIndagine.objects.filter(esito=archivio.ESITO_SENZA_RILIEVI).values_list("soggetto_id", flat=True)
+    )
+
+
 def _ingresso(criteri):
     """
     Ciò che l'archivio darebbe ORA a una fotografia, senza scrivere nulla:
@@ -355,11 +369,12 @@ def _ingresso(criteri):
         nodi[mittente.pk], nodi[destinatario.pk] = mittente, destinatario
     # una società con un'irregolarità è un nodo anche se non ha ancora documenti né dati per periodo
     irregolarita = irregolarita_dall_archivio()
-    for soggetto in SoggettoAnagrafica.objects.filter(pk__in=[n for n in irregolarita if n not in nodi]):
+    senza_rilievi = senza_rilievi_dall_archivio()
+    for soggetto in SoggettoAnagrafica.objects.filter(pk__in=[n for n in {*irregolarita, *senza_rilievi} if n not in nodi]):
         nodi[soggetto.pk] = soggetto
     ingresso = {
         "archi": archi, "esclusi": esclusi, "nodi": nodi, "schede": {}, "righe": [], "impronta": None,
-        "irregolarita": irregolarita,
+        "irregolarita": irregolarita, "senza_rilievi": senza_rilievi,
     }
     if not nodi:
         return ingresso
@@ -383,7 +398,8 @@ def _ingresso(criteri):
     # è quella di prima della versione 40, così le fotografie già registrate restano valide.
     accertate = sorted((numero, tipo, visibile) for numero, tipi in irregolarita.items() for tipo, visibile in tipi.items())
     ingresso["impronta"] = scrittura._impronta(
-        "dati reali", ingresso["schede"], ingresso["righe"], per_periodo, *([accertate] if accertate else [])
+        "dati reali", ingresso["schede"], ingresso["righe"], per_periodo, *([accertate] if accertate else []),
+        *([["senza rilievi", sorted(senza_rilievi)]] if senza_rilievi else []),
     )
     return ingresso
 
@@ -453,6 +469,7 @@ def fotografa(descrizione="dati reali dall'archivio", criteri=None):
     Registra la fotografia dei dati reali e restituisce un resoconto:
         {"versione_dati", "nuova": bool, "soggetti": n, "relazioni": n, "non_verificate": n,
          "irregolarita": n (definitive, visibili), "irregolarita_non_mostrate": n (in lavorazione),
+         "senza_rilievi": n (società con un controllo chiuso senza rilievi),
          "criteri": Criteri, "esclusi": {motivo: quanti}}
     criteri dice che cosa è ammesso oltre ai documenti confermati (None = quelli predefiniti):
     la scelta è scritta nella descrizione della fotografia, e ogni rapporto non verificato lo dice nel nome.
@@ -462,8 +479,9 @@ def fotografa(descrizione="dati reali dall'archivio", criteri=None):
     criteri = criteri or ammissione.predefiniti()
     ingresso = _ingresso(criteri)
     archi, nodi, schede, righe, impronta = (ingresso[k] for k in ("archi", "nodi", "schede", "righe", "impronta"))
-    irregolarita = ingresso["irregolarita"]
+    irregolarita, senza_rilievi = ingresso["irregolarita"], ingresso["senza_rilievi"]
     resoconto = {
+        "senza_rilievi": len(senza_rilievi),
         "irregolarita": sum(1 for tipi in irregolarita.values() for visibile in tipi.values() if visibile),
         "irregolarita_non_mostrate": sum(1 for tipi in irregolarita.values() for visibile in tipi.values() if not visibile),
         "versione_dati": None, "nuova": False, "soggetti": len(nodi), "relazioni": len(archi), "esclusi": ingresso["esclusi"],
@@ -492,7 +510,8 @@ def fotografa(descrizione="dati reali dall'archivio", criteri=None):
             nr_iscrizione=iscrizione[:80], id_fiscale=fiscale[:80],
             # "ispezionata" si vede in chat: lo è solo chi ha un'irregolarità DEFINITIVA. Chi ne ha solo
             # in lavorazione ha comunque un'etichetta per l'addestramento: le righe non visibili qui sotto.
-            ispezionata=any(irregolarita.get(numero, {}).values()),
+            # Lo è anche chi ha un controllo chiuso senza rilievi (n. 110).
+            ispezionata=any(irregolarita.get(numero, {}).values()) or numero in senza_rilievi,
         )
         for numero, (nome, iscrizione, fiscale) in schede.items()
     ])

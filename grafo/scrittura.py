@@ -1,6 +1,6 @@
 # >>> NOVITA (generato da aggiorna_intestazioni.py da NOVITA.md: non modificare a mano)
 #
-#   scrittura.py  -  app grafo, VERSIONE 40
+#   scrittura.py  -  app grafo, VERSIONE 41
 #
 #   NOVITÀ RISPETTO ALLA VERSIONE 12  ([NN] = versione che ha introdotto la novità)
 #   Parte del registro: calcolo
@@ -87,6 +87,10 @@
 #        società «ispezionata»; quelle in lavorazione entrano con visibile = falso, per il solo
 #        addestramento; le annullate non entrano. Una società con un'irregolarità è un nodo
 #        anche senza documenti. Un cambio di stato dà una nuova fotografia.
+#   [41] La fotografia dei dati reali porta anche i controlli chiusi senza rilievi
+#        (dati_reali.senza_rilievi_dall_archivio): la società risulta «ispezionata» senza
+#        irregolarità, cioè «verificata senza rilievi», ed è un nodo anche senza documenti. Sono
+#        gli esempi negativi per l'addestramento.
 #
 # <<< NOVITA
 """

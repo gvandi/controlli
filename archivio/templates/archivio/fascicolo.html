@@ -60,12 +60,23 @@
 
 <div class="scheda">
   <h2>{% translate "Società dell'indagine" %}</h2>
-  <p class="tenue">{% translate "Dalla scheda di una società l'indagine si vede solo se si è fra le persone assegnate." %}</p>
+  <p class="tenue">{% translate "Dalla scheda di una società l'indagine si vede solo se si è fra le persone assegnate." %}
+    {% translate "Se il controllo su una società si chiude senza trovare nulla, segna «Chiuso senza rilievi»: per l'analisi è una società controllata e in regola." %}</p>
   <table>
     {% for s in soggetti %}
       <tr>
         <td>{{ s.etichetta }}</td>
         <td class="tenue">{{ s.riga.nota }}</td>
+        <td>
+          <form method="post">{% csrf_token %}
+            <input type="hidden" name="azione" value="segna_esito"><input type="hidden" name="riga" value="{{ s.riga.pk }}">
+            <select name="esito" aria-label="{% translate 'Esito del controllo' %}" style="width:auto;display:inline-block">
+              {% for codice, nome in esiti %}<option value="{{ codice }}"{% if codice == s.riga.esito %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+            </select>
+            <input type="date" name="data" value="{% if s.riga.esito_il %}{{ s.riga.esito_il|date:'Y-m-d' }}{% else %}{{ oggi }}{% endif %}" max="{{ oggi }}" aria-label="{% translate 'Data di chiusura' %}" style="width:auto;display:inline-block">
+            <button type="submit" class="secondario">{% translate "Salva l'esito" %}</button>
+          </form>
+        </td>
         <td>
           <form method="post">{% csrf_token %}
             <input type="hidden" name="azione" value="togli_soggetto"><input type="hidden" name="riga" value="{{ s.riga.pk }}">
@@ -74,7 +85,7 @@
         </td>
       </tr>
     {% empty %}
-      <tr><td colspan="3" class="tenue">{% translate "Nessuna società." %}</td></tr>
+      <tr><td colspan="4" class="tenue">{% translate "Nessuna società." %}</td></tr>
     {% endfor %}
   </table>
   <form method="post">

@@ -101,6 +101,8 @@ def _dati_reali(lavoro):
         f"{stato} dati n. {r['versione_dati'].numero}: {r['soggetti']} società, {r['relazioni']} relazioni, "
         f"di cui non verificate: {r['non_verificate']}. Dati ammessi: {ammissione.descrivi(r['criteri'], solo_documenti=True)}."
     )
+    if r["senza_rilievi"]:
+        testo += f"\nSocietà con un controllo chiuso senza rilievi: {r['senza_rilievi']}."
     if r["irregolarita"] or r["irregolarita_non_mostrate"]:
         testo += (
             f"\nIrregolarità definitive: {r['irregolarita']}; in lavorazione (nei dati per l'addestramento, "

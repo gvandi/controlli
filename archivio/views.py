@@ -113,7 +113,9 @@ def faldone(request, codice):
         # accanto a ogni indagine le sue società e le irregolarità che ha prodotto
         societa, prodotte = {}, {}
         for legame in models.SoggettoInIndagine.objects.filter(fascicolo__in=elenco).select_related("soggetto"):
-            societa.setdefault(legame.fascicolo_id, []).append(anagrafica.etichetta(legame.soggetto))
+            societa.setdefault(legame.fascicolo_id, []).append(
+                anagrafica.etichetta(legame.soggetto) + (" - senza rilievi" if legame.esito else "")
+            )
         for irregolarita in models.Irregolarita.objects.filter(fascicolo__in=elenco):
             prodotte.setdefault(irregolarita.fascicolo_id, []).append(irregolarita)
         for riga in elenco:
@@ -166,6 +168,12 @@ def fascicolo(request, numero):
                 servizi.aggiungi_soggetto(
                     fascicolo, tipo, request.POST.get("valore", ""), request.user, request.POST.get("nota", "")
                 )
+            elif azione == "segna_esito":
+                riga = request.POST.get("riga", "")
+                servizi.segna_esito(
+                    fascicolo, int(riga) if riga.isdigit() else 0, request.POST.get("esito", ""),
+                    request.POST.get("data", ""), request.user,
+                )
             elif azione == "registra_irregolarita":
                 societa = request.POST.get("societa", "")
                 servizi.registra_irregolarita(
@@ -211,6 +219,7 @@ def fascicolo(request, numero):
             ],
             "tipi_irregolarita": models.TIPI_IRREGOLARITA,
             "stati_irregolarita": models.STATI_IRREGOLARITA,
+            "esiti": models.ESITI_DEL_CONTROLLO,
             "oggi": datetime.date.today().isoformat(),
             "caricamenti": [
                 {"fascicolo": c, "file": c.file.exclude(stato=models.FILE_ANNULLATO).count()}

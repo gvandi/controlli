@@ -18,8 +18,9 @@
         <td>
           {% for r in i.irregolarita_della_societa %}
             <div>{{ r.get_tipo_display }} &middot; <strong>{{ r.get_stato_display|lower }}</strong> <span class="tenue">({{ r.data|date:"Y-m-d" }})</span></div>
-          {% empty %}<span class="tenue">{% translate "nessuna registrata" %}</span>
+          {% empty %}{% if not i.senza_rilievi %}<span class="tenue">{% translate "nessuna registrata" %}</span>{% endif %}
           {% endfor %}
+          {% if i.senza_rilievi %}<div>{% translate "Controllo chiuso" %} <strong>{% translate "senza rilievi" %}</strong> <span class="tenue">({{ i.senza_rilievi_il|date:"Y-m-d" }})</span></div>{% endif %}
         </td>
       </tr>
     {% endfor %}

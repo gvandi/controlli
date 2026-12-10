@@ -299,6 +299,42 @@ class IrregolaritaTest(ConUtenti):
         with self.assertRaises(servizi.OperazioneNonAmmessa):
             servizi.aggiorna_irregolarita(indagine, irregolarita.pk, "2026-11-30", "annullata", "", self.bruno)
 
+    def test_il_controllo_su_una_societa_puo_chiudersi_senza_rilievi(self):
+        indagine = self.indagine_su(self.alfa)
+        riga = indagine.soggetti_in_indagine.get()
+        self.pagina(self.anna, "fascicolo", indagine.pk, azione="segna_esito", riga=riga.pk, esito="senza_rilievi", data="2026-12-01")
+        riga.refresh_from_db()
+        self.assertEqual((riga.esito, riga.esito_il.isoformat()), ("senza_rilievi", "2026-12-01"))
+        self.assertTrue(indagine.eventi.filter(azione="esito del controllo", dettaglio__contains="chiuso senza rilievi").exists())
+        self.assertContains(self.pagina(self.anna, "fascicolo", self.alfa.pk), "senza rilievi")
+        self.client.force_login(self.anna)
+        elenco = self.client.get(reverse("archivio:faldone", args=[models.INDAGINI]), {"tipo": "senza_rilievi"})
+        self.assertEqual([f.pk for f in elenco.context["fascicoli"]], [indagine.pk])
+
+        # finché è chiuso senza rilievi non si registra un'irregolarità che conta; un'annullata sì
+        dati = {"societa": self.alfa.soggetto_id, "tipo_irregolarita": "triangolazione", "data": "2026-11-30", "note": ""}
+        risposta = self.pagina(self.anna, "fascicolo", indagine.pk, azione="registra_irregolarita", stato="definitiva", **dati)
+        self.assertContains(risposta, "chiuso senza rilievi")
+        self.assertFalse(Irregolarita.objects.exists())
+        self.pagina(self.anna, "fascicolo", indagine.pk, azione="registra_irregolarita", stato="annullata", **dati)
+        annullata = Irregolarita.objects.get()
+        with self.assertRaises(servizi.OperazioneNonAmmessa):
+            servizi.aggiorna_irregolarita(indagine, annullata.pk, "2026-11-30", "definitiva", "", self.anna)
+
+        # riportato in corso, l'irregolarità torna a contare; e allora il controllo non si chiude senza rilievi
+        self.pagina(self.anna, "fascicolo", indagine.pk, azione="segna_esito", riga=riga.pk, esito="", data="")
+        riga.refresh_from_db()
+        self.assertEqual((riga.esito, riga.esito_il), ("", None))
+        servizi.aggiorna_irregolarita(indagine, annullata.pk, "2026-11-30", "definitiva", "", self.anna)
+        risposta = self.pagina(self.anna, "fascicolo", indagine.pk, azione="segna_esito", riga=riga.pk, esito="senza_rilievi", data="2026-12-01")
+        self.assertContains(risposta, "finché non è annullata")
+        # data mancante o futura, e chi non è assegnato
+        for data in ("", "2999-01-01"):
+            with self.assertRaises(servizi.OperazioneNonAmmessa):
+                servizi.segna_esito(self.indagine_su(self.beta), SoggettoInIndagine.objects.latest("pk").pk, "senza_rilievi", data, self.anna)
+        with self.assertRaises(servizi.OperazioneNonAmmessa):
+            servizi.segna_esito(indagine, riga.pk, "senza_rilievi", "2026-12-01", self.bruno)
+
     def test_nel_faldone_si_cerca_per_coe_e_per_irregolarita_prodotta(self):
         su_alfa, su_beta, vuota = self.indagine_su(self.alfa), self.indagine_su(self.beta), self.indagine_su(self.alfa)
         altrui = self.indagine_su(self.alfa, self.bruno)
