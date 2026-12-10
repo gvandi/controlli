@@ -131,6 +131,35 @@ né l'anagrafica, e non cambiano ciò che si vede delle società vere.
 "Fotografa i dati reali senza calcolare" (`grafo_dati_reali`), che è la sola prima parte del passo 5
 e serve per un controllo: la sua fotografia non è usata da chat e mappa finché non si fa il passo 5.
 
+## Archivio di prova (dati simulati)
+
+Per collaudare l'analisi senza aspettare le indagini vere: società, fatture, visure e indagini
+**inventate**, con dentro comportamenti irregolari noti (`indici/prova.py` dice quali e che traccia
+lasciano). Va in un **database a parte**: il comando si rifiuta dove ci sono già società.
+
+```bash
+createdb controlli_prova
+export CONTROLLI_DB_NAME=controlli_prova        # vale per questo terminale: tutti i comandi usano il database di prova
+python manage.py migrate
+python manage.py createsuperuser                # per esempio: admin
+python manage.py crea_archivio_di_prova --assegna-a admin --verita ~/verita_prova.csv
+python manage.py calcola_indici                 # fotografa i dati e calcola l'indice a regole
+./avvia.sh                                      # l'applicativo sul database di prova
+```
+
+| Che cosa | Comando |
+|---|---|
+| Vedere che cosa creerebbe, senza scrivere | `python manage.py crea_archivio_di_prova --solo-progetto` |
+| Più o meno società (da 60 a 9000; predefinito 600) | `--societa 1200` |
+| Un archivio diverso (lo stesso seme dà lo stesso archivio) | `--seme 2` |
+| Tornare ai dati veri | chiudere il terminale, oppure `unset CONTROLLI_DB_NAME` |
+| Buttare l'archivio di prova | `dropdb controlli_prova` |
+
+`--assegna-a` serve perché le indagini le vede solo chi vi è assegnato. `--verita` scrive, fuori
+dall'archivio, quale comportamento è stato piantato in ogni società: è il termine di confronto per
+giudicare ciò che l'analisi trova. Dietro i file dell'archivio di prova non c'è un PDF: la pagina
+di un file non mostra l'originale.
+
 ## Che cosa NON si fa con un comando
 
 - Caricare file, rivedere entità e ruoli, cancellare un file: dall'interfaccia (`/archivio/`).
