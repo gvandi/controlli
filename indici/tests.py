@@ -18,7 +18,7 @@ import types
 from grafo import interrogazione, servizio_mcp
 from archivio import servizi as servizi_archivio
 from elaborazione.models import Elaborazione, EntitaEstratta, VoceCatalogo
-from indici import allineamento, calcolo, classifica, condivisione, importazione, spazio
+from indici import allineamento, calcolo, classifica, condivisione, importazione, prova, spazio
 from indici.models import RegolaDiRischio
 from soggetti import servizi as anagrafica
 from soggetti.models import DatiPerPeriodo
@@ -274,6 +274,62 @@ class IrregolaritaNeiDatiTest(TestCase):
         self.assertNotEqual(nuova, versione)
         interrogazione.chiudi()
         self.assertEqual(interrogazione.irregolarita_accertate(self.nel_grafo("20000")), ["triangolazione"])
+
+
+class ArchivioDiProvaTest(TestCase):
+    """L'archivio di prova con dati simulati (DECISIONI.md, n. 111)."""
+
+    def test_lo_stesso_seme_da_lo_stesso_progetto_e_la_verita_resta_fuori(self):
+        import datetime
+
+        oggi = datetime.date(2026, 12, 10)
+        progetto = prova.progetta(60, seme=3, oggi=oggi)
+        self.assertEqual(progetto, prova.progetta(60, seme=3, oggi=oggi))
+        self.assertNotEqual(progetto["fatture"], prova.progetta(60, seme=4, oggi=oggi)["fatture"])
+        self.assertEqual(len(progetto["societa"]), 60)
+        self.assertEqual({s["tipo"] for s in progetto["societa"]}, {"", *contratto.TIPI_IRREGOLARITA})
+        self.assertTrue(all(venditore != acquirente for venditore, acquirente, *_ in progetto["fatture"]))
+        # una cartiera non ha dipendenti e fattura importi tondi
+        cartiera = next(s for s in progetto["societa"] if s["tipo"] == "falsa_fatturazione")
+        self.assertEqual(cartiera["dipendenti"], 0)
+        emesse = [totale for venditore, _, _, _, totale in progetto["fatture"] if venditore == cartiera["coe"]]
+        self.assertTrue(emesse and all(totale % 5000 == 0 for totale in emesse))
+        self.assertIn("comportamento_piantato", prova.verita_in_csv(progetto))
+        with self.assertRaises(ValueError):
+            prova.progetta(10)
+
+    def test_il_comando_scrive_un_archivio_che_l_analisi_sa_leggere(self):
+        capo = get_user_model().objects.create_superuser("capo", password="x")
+        uscita = StringIO()
+        call_command("crea_archivio_di_prova", societa=60, seme=3, assegna_a="capo", stdout=uscita)
+        progetto = prova.progetta(60, seme=3)
+        self.assertEqual(DatiPerPeriodo.objects.count(), 60)
+        self.assertIn("Scritte: 60 società", uscita.getvalue())
+        indagini = Fascicolo.objects.filter(faldone__codice=archivio.INDAGINI)
+        self.assertEqual(indagini.count(), len(progetto["indagini"]))
+        self.assertEqual(Fascicolo.objects.visibili_a(capo).filter(faldone__codice=archivio.INDAGINI).count(), indagini.count())
+        contano = sum(1 for r in progetto["verita"] if r["esito"] in ("definitiva", "in_lavorazione"))
+        self.assertEqual(archivio.Irregolarita.objects.filter(stato__in=archivio.STATI_CHE_CONTANO).count(), contano)
+
+        # l'analisi lo legge come i dati veri: ogni fattura è un rapporto, le irregolarità e i controlli ci sono
+        resoconto = calcolo.esegui()
+        self.assertEqual((resoconto["aziende"], resoconto["relazioni"], resoconto["non_verificate"]), (60, len(progetto["fatture"]), 0))
+        versione = resoconto["versione_dati"]
+        self.assertEqual(grafo.IrregolaritaAccertata.objects.filter(versione_dati=versione).count(), contano)
+        self.assertTrue(grafo.DatiSoggetto.objects.filter(versione_dati=versione, ispezionata=True).exists())
+        # la terna che si fattura in cerchio ha lo stesso amministratore: la regola sulle voci la vede
+        regola = RegolaDiRischio.objects.get(codice="STESSO_AMMINISTRATORE")
+        terna = {s["coe"] for s in progetto["societa"] if s["tipo"] == "triangolazione"}
+        segnalate = {
+            anagrafica.trova(TipoIdentificativo.objects.get(codice="COE"), coe).pk for coe in terna
+        }
+        self.assertLessEqual(segnalate, set(condivisione.calcola([regola])[regola.pk]))
+
+        # una seconda volta si rifiuta: il database non è più vuoto
+        from django.core.management.base import CommandError
+
+        with self.assertRaises(CommandError):
+            call_command("crea_archivio_di_prova", societa=60, stdout=StringIO())
 
 
 class RegoleSulleVociTest(TestCase):
