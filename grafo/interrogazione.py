@@ -1,6 +1,6 @@
 # >>> NOVITA (generato da aggiorna_intestazioni.py da NOVITA.md: non modificare a mano)
 #
-#   interrogazione.py  -  app grafo, VERSIONE 39
+#   interrogazione.py  -  app grafo, VERSIONE 40
 #
 #   NOVITÀ RISPETTO ALLA VERSIONE 12  ([NN] = versione che ha introdotto la novità)
 #   Parte del registro: interrogazione
@@ -83,6 +83,9 @@
 #        «soggetto» o «impresa» sono capite come prima.
 #   [37] documenti_relazione() conta i documenti non verificati di un rapporto e
 #        descrivi_documenti() lo dice («NON VERIFICATO», «di cui N non verificati»).
+#   [40] irregolarita_accertate() e l'irregolarità accertata con il punteggio più alto
+#        considerano solo le irregolarità visibili (definitive): quelle in lavorazione non
+#        compaiono in chat, mappa e pagine.
 #
 # <<< NOVITA
 """
@@ -345,12 +348,15 @@ def dati_azienda(soggetto):
 
 
 def irregolarita_accertate(soggetto):
-    """Tipi di irregolarità accertati per un soggetto (lista vuota se nessuno)."""
+    """
+    Tipi di irregolarità accertati per un soggetto (lista vuota se nessuno). Solo quelle visibili:
+    un'irregolarità ancora in lavorazione sta nei dati per l'addestramento, ma non si mostra.
+    """
     trovati = {
         riga["tipo"]
         for riga in _righe(
             "SELECT tipo FROM grafo_irregolarita "
-            "WHERE versione_dati_id = %(d)s AND soggetto_id = %(s)s",
+            "WHERE versione_dati_id = %(d)s AND soggetto_id = %(s)s AND visibile",
             _chiavi(s=int(soggetto)),
         )
     }
@@ -562,7 +568,7 @@ def soggetto_principale():
     righe = _righe(
         "SELECT p.soggetto_id, p.tipo, p.punteggio FROM grafo_punteggio p "
         "JOIN grafo_irregolarita i ON i.soggetto_id = p.soggetto_id AND i.tipo = p.tipo "
-        "AND i.versione_dati_id = %(d)s "
+        "AND i.versione_dati_id = %(d)s AND i.visibile "
         "WHERE p.esecuzione_id = %(e)s ORDER BY p.punteggio DESC, p.soggetto_id LIMIT 1",
         _chiavi(),
     )

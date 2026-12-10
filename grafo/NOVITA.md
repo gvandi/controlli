@@ -1,6 +1,6 @@
 # Registro delle novità
 
-Versione corrente: 39
+Versione corrente: 40
 
 Elenco completo delle novità rispetto alla versione 12 (ultimo file unico di partenza).
 È l'UNICO posto in cui le novità si scrivono a mano: `aggiorna_intestazioni.py` ricopia
@@ -48,6 +48,7 @@ Dalla 20 il numero di versione del codice è un intero.
 - [35] (contratto) Un solo nome: le descrizioni delle popolazioni e i nomi dei modelli nelle pagine di amministrazione dicono «società» (migrazione 0005). Tabelle e campi non cambiano nome.
 - [37] (contratto) Nuova costante SEGNO_NON_VERIFICATO: in coda al nome del documento di una relazione dice che viene da un documento non ancora confermato da una persona. Lo schema non cambia.
 - [39] (contratto) Nuova costante ACCESSO_PAGINA.
+- [40] (contratto) Schema 4.3 (migrazione 0006, sola espansione): su grafo_irregolarita la colonna visibile; SCHEMA_RICHIESTO passa a ~=4.3, perché un lettore più vecchio mostrerebbe anche le irregolarità in lavorazione.
 
 ## calcolo
 
@@ -85,6 +86,7 @@ Dalla 20 il numero di versione del codice è un intero.
 - [35] (calcolo) I testi della diagnosi e dei comandi dicono «società» al posto di azienda e soggetto.
 - [37] (calcolo) La fotografia dei dati reali accetta i criteri di ammissione (elaborazione/ammissione.py): con quelli larghi entrano anche i documenti non confermati, con i ruoli proposti dal modello, segnati come non verificati; la descrizione della fotografia ricorda i criteri, il resoconto conta i rapporti non verificati, la diagnosi dice «può entrare, come NON VERIFICATO».
 - [38] (calcolo) Nuova funzione stato_dei_dati() in dati_reali.py: dice se la fotografia in uso (la più recente con un calcolo) è quella che l'archivio darebbe ora, confrontando l'impronta dei dati, per ogni combinazione dei criteri sui documenti; le pagine la usano per l'avviso «dati non aggiornati». fotografa() e stato_dei_dati() leggono l'archivio con la stessa funzione _ingresso().
+- [40] (calcolo) La fotografia dei dati reali porta le irregolarità registrate nei fascicoli d'indagine (dati_reali.irregolarita_dall_archivio): le definitive sono visibili e rendono la società «ispezionata»; quelle in lavorazione entrano con visibile = falso, per il solo addestramento; le annullate non entrano. Una società con un'irregolarità è un nodo anche senza documenti. Un cambio di stato dà una nuova fotografia.
 
 ## interrogazione
 
@@ -126,6 +128,7 @@ Dalla 20 il numero di versione del codice è un intero.
 - [29] (interrogazione) risolvi_societa() riconosce un codice comunque scritto: COE10000, COE 10000, C.O.E. SM 10000 e 10000 sono la stessa società; il codice viene cercato prima del numero interno della società, perché sui dati reali il numero che l'ispettore conosce è il COE.
 - [35] (interrogazione) Le risposte dicono «società» al posto di azienda e soggetto; le domande con «azienda», «soggetto» o «impresa» sono capite come prima.
 - [37] (interrogazione) documenti_relazione() conta i documenti non verificati di un rapporto e descrivi_documenti() lo dice («NON VERIFICATO», «di cui N non verificati»).
+- [40] (interrogazione) irregolarita_accertate() e l'irregolarità accertata con il punteggio più alto considerano solo le irregolarità visibili (definitive): quelle in lavorazione non compaiono in chat, mappa e pagine.
 
 ## server
 

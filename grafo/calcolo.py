@@ -1,6 +1,6 @@
 # >>> NOVITA (generato da aggiorna_intestazioni.py da NOVITA.md: non modificare a mano)
 #
-#   calcolo.py  -  app grafo, VERSIONE 39
+#   calcolo.py  -  app grafo, VERSIONE 40
 #
 #   NOVITÀ RISPETTO ALLA VERSIONE 12  ([NN] = versione che ha introdotto la novità)
 #   Parte del registro: calcolo
@@ -82,6 +82,11 @@
 #        dei dati, per ogni combinazione dei criteri sui documenti; le pagine la usano per
 #        l'avviso «dati non aggiornati». fotografa() e stato_dei_dati() leggono l'archivio con
 #        la stessa funzione _ingresso().
+#   [40] La fotografia dei dati reali porta le irregolarità registrate nei fascicoli d'indagine
+#        (dati_reali.irregolarita_dall_archivio): le definitive sono visibili e rendono la
+#        società «ispezionata»; quelle in lavorazione entrano con visibile = falso, per il solo
+#        addestramento; le annullate non entrano. Una società con un'irregolarità è un nodo
+#        anche senza documenti. Un cambio di stato dà una nuova fotografia.
 #
 # <<< NOVITA
 """
