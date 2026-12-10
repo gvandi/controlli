@@ -29,26 +29,43 @@
 <div class="elenco">
 <div class="scheda">
   <form method="get" class="in-riga" role="search">
-    <label for="q">{% translate "Cerca per titolo o identificativo" %}</label>
+    <label for="q">{% if e_indagini %}{% translate "Cerca per COE della società o per titolo" %}{% else %}{% translate "Cerca per titolo o identificativo" %}{% endif %}</label>
     <input type="text" id="q" name="q" value="{{ cerca }}">
+    {% if e_indagini %}
+      <label for="tipo_cercato">{% translate "Irregolarità prodotta" %}</label>
+      <select id="tipo_cercato" name="tipo">
+        <option value="">{% translate "qualsiasi, anche nessuna" %}</option>
+        {% for codice, nome in tipi_irregolarita %}<option value="{{ codice }}"{% if codice == tipo_cercato %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+      </select>
+      <label for="stato_cercato">{% translate "Stato" %}</label>
+      <select id="stato_cercato" name="stato">
+        <option value="">{% translate "qualsiasi" %}</option>
+        {% for codice, nome in stati_irregolarita %}<option value="{{ codice }}"{% if codice == stato_cercato %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+      </select>
+    {% endif %}
     <button type="submit">{% translate "Cerca" %}</button>
-    {% if cerca %}<a href="{% url 'archivio:faldone' faldone.codice %}">{% translate "Mostra tutti" %}</a>{% endif %}
+    {% if cerca or tipo_cercato or stato_cercato %}<a href="{% url 'archivio:faldone' faldone.codice %}">{% translate "Mostra tutti" %}</a>{% endif %}
   </form>
   <p class="tenue">
-    {% if cerca %}{% blocktranslate with n=quanti q=cerca %}{{ n }} trovati per «{{ q }}».{% endblocktranslate %}{% else %}{% blocktranslate with n=quanti %}{{ n }} in tutto.{% endblocktranslate %}{% endif %}
+    {% if cerca %}{% blocktranslate with n=quanti q=cerca %}{{ n }} trovati per «{{ q }}».{% endblocktranslate %}{% elif tipo_cercato or stato_cercato %}{% blocktranslate with n=quanti %}{{ n }} trovati.{% endblocktranslate %}{% else %}{% blocktranslate with n=quanti %}{{ n }} in tutto.{% endblocktranslate %}{% endif %}
     {% if quanti > fascicoli|length %}{% blocktranslate with n=fascicoli|length %}Qui sotto i {{ n }} più recenti: per gli altri usa la ricerca.{% endblocktranslate %}{% endif %}
   </p>
   <table>
-    <tr><th>{% translate "N." %}</th><th>{% translate "Fascicolo" %}</th><th>{% translate "Stato" %}</th><th>{% translate "Creato il" %}</th></tr>
+    <tr><th>{% translate "N." %}</th><th>{% translate "Fascicolo" %}</th>{% if e_indagini %}<th>{% translate "Società" %}</th><th>{% translate "Irregolarità prodotte" %}</th>{% else %}<th>{% translate "Stato" %}</th>{% endif %}<th>{% translate "Creato il" %}</th></tr>
     {% for f in fascicoli %}
       <tr>
         <td>{{ f.pk }}</td>
         <td><a href="{% url 'archivio:fascicolo' f.pk %}">{{ f.titolo }}</a></td>
-        <td>{{ f.stato_mostrato }}</td>
+        {% if e_indagini %}
+          <td>{% for nome in f.societa %}<div>{{ nome }}</div>{% empty %}<span class="tenue">-</span>{% endfor %}</td>
+          <td>{% for r in f.irregolarita_prodotte %}<div>{{ r.get_tipo_display }} &middot; <strong>{{ r.get_stato_display|lower }}</strong></div>{% empty %}<span class="tenue">{% translate "nessuna" %}</span>{% endfor %}</td>
+        {% else %}
+          <td>{{ f.stato_mostrato }}</td>
+        {% endif %}
         <td>{{ f.creato_il|date:"Y-m-d H:i" }}</td>
       </tr>
     {% empty %}
-      <tr><td colspan="4" class="tenue">{% translate "Nessun fascicolo." %}</td></tr>
+      <tr><td colspan="5" class="tenue">{% translate "Nessun fascicolo." %}</td></tr>
     {% endfor %}
   </table>
 </div>

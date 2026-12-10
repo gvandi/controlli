@@ -63,6 +63,16 @@ def faldone(request, codice):
                     request.user, request.POST.get("titolo", ""), request.POST.get("descrizione", "")
                 )
                 return redirect("archivio:fascicolo", numero=nuovo.pk)
+            if request.POST.get("azione") == "apri_indagine_societa" and puo_aprire_indagini:
+                # dalla scheda di una società: l'indagine nasce con la società già dentro
+                numero = request.POST.get("fascicolo_societa", "")
+                della_societa = Fascicolo.objects.visibili_a(request.user).filter(
+                    pk=int(numero) if numero.isdigit() else 0, faldone__codice=models.AZIENDE, soggetto__isnull=False,
+                ).select_related("soggetto").first()
+                if della_societa is None:
+                    raise servizi.OperazioneNonAmmessa("Società non trovata.")
+                nuovo = servizi.apri_indagine_sulla_societa(request.user, della_societa.soggetto)
+                return redirect("archivio:fascicolo", numero=nuovo.pk)
             if request.POST.get("azione") == "aggiungi_azienda" and puo_aggiungere_aziende:
                 tipo = _tipo_scelto(request)
                 if tipo is None:
@@ -85,7 +95,12 @@ def faldone(request, codice):
 
     fascicoli = Fascicolo.objects.visibili_a(request.user).filter(faldone=faldone)
     cerca = request.GET.get("q", "").strip()
-    if cerca:
+    e_indagini = faldone.codice == models.INDAGINI
+    tipo_cercato = request.GET.get("tipo", "") if e_indagini else ""
+    stato_cercato = request.GET.get("stato", "") if e_indagini else ""
+    if e_indagini:
+        fascicoli = servizi.cerca_indagini(fascicoli, cerca, tipo_cercato, stato_cercato)
+    elif cerca:
         fascicoli = fascicoli.filter(
             Q(titolo__icontains=cerca) | Q(soggetto__identificativi__valore_normalizzato__icontains=cerca)
         ).distinct()
@@ -94,7 +109,18 @@ def faldone(request, codice):
     stati = caricamento.avanzamento(elenco)
     for riga in elenco:
         riga.stato_mostrato = stati[riga.pk]
+    if e_indagini:
+        # accanto a ogni indagine le sue società e le irregolarità che ha prodotto
+        societa, prodotte = {}, {}
+        for legame in models.SoggettoInIndagine.objects.filter(fascicolo__in=elenco).select_related("soggetto"):
+            societa.setdefault(legame.fascicolo_id, []).append(anagrafica.etichetta(legame.soggetto))
+        for irregolarita in models.Irregolarita.objects.filter(fascicolo__in=elenco):
+            prodotte.setdefault(irregolarita.fascicolo_id, []).append(irregolarita)
+        for riga in elenco:
+            riga.societa, riga.irregolarita_prodotte = societa.get(riga.pk, []), prodotte.get(riga.pk, [])
     return render(request, "archivio/faldone.html", {
+        "e_indagini": e_indagini, "tipo_cercato": tipo_cercato, "stato_cercato": stato_cercato,
+        "tipi_irregolarita": models.TIPI_IRREGOLARITA, "stati_irregolarita": models.STATI_IRREGOLARITA,
         "faldone": faldone,
         "fascicoli": elenco,
         "cerca": cerca,
@@ -140,11 +166,29 @@ def fascicolo(request, numero):
                 servizi.aggiungi_soggetto(
                     fascicolo, tipo, request.POST.get("valore", ""), request.user, request.POST.get("nota", "")
                 )
+            elif azione == "registra_irregolarita":
+                societa = request.POST.get("societa", "")
+                servizi.registra_irregolarita(
+                    fascicolo, int(societa) if societa.isdigit() else 0, request.POST.get("tipo_irregolarita", ""),
+                    request.POST.get("data", ""), request.POST.get("stato", ""), request.POST.get("note", ""), request.user,
+                )
+            elif azione == "aggiorna_irregolarita":
+                riga = request.POST.get("riga", "")
+                servizi.aggiorna_irregolarita(
+                    fascicolo, int(riga) if riga.isdigit() else 0, request.POST.get("data", ""),
+                    request.POST.get("stato", ""), request.POST.get("note", ""), request.user,
+                )
+            elif azione == "nuovo_caricamento":
+                # i documenti dell'indagine (verbale, ingiunzione...) entrano con un caricamento riservato a lei
+                nuovo = caricamento.nuovo(
+                    request.user, request.POST.get("titolo", "") or f"Documenti - {fascicolo.titolo}", fascicolo
+                )
+                return redirect("archivio:fascicolo", numero=nuovo.pk)
             elif azione == "togli_soggetto":
                 riga = request.POST.get("riga", "")
                 servizi.togli_soggetto(fascicolo, int(riga) if riga.isdigit() else 0, request.user)
             return redirect("archivio:fascicolo", numero=fascicolo.pk)
-        except (servizi.OperazioneNonAmmessa, anagrafica.IdentificativoNonValido) as problema:
+        except (servizi.OperazioneNonAmmessa, caricamento.NonAmmesso, anagrafica.IdentificativoNonValido) as problema:
             errore = str(problema)
 
     contesto = {"fascicolo": fascicolo, "indagine": indagine, "errore": errore}
@@ -161,8 +205,23 @@ def fascicolo(request, numero):
                 for riga in fascicolo.soggetti_in_indagine.select_related("soggetto").order_by("aggiunto_il")
             ],
             "tipi": _tipi_identificativo(),
+            "irregolarita": [
+                {"riga": riga, "societa": anagrafica.etichetta(riga.soggetto)}
+                for riga in fascicolo.irregolarita.select_related("soggetto", "registrata_da")
+            ],
+            "tipi_irregolarita": models.TIPI_IRREGOLARITA,
+            "stati_irregolarita": models.STATI_IRREGOLARITA,
+            "oggi": datetime.date.today().isoformat(),
+            "caricamenti": [
+                {"fascicolo": c, "file": c.file.exclude(stato=models.FILE_ANNULLATO).count()}
+                for c in fascicolo.riservati.order_by("-creato_il")
+            ],
+            "puo_caricare": caricamento.puo_caricare(request.user),
+            "registro": fascicolo.eventi.select_related("utente").order_by("-quando")[:20],
         })
     elif fascicolo.soggetto_id:
+        contesto["indagini"] = servizi.indagini_della_societa(fascicolo.soggetto, request.user)
+        contesto["puo_aprire_indagini"] = request.user.has_perm("archivio.apre_indagini")
         contesto["identificativi"] = fascicolo.soggetto.identificativi.select_related("tipo").order_by("pk")
         contesto["file_collegati"] = servizi.file_collegati_visibili(fascicolo, request.user)
     return render(request, "archivio/fascicolo.html", contesto)

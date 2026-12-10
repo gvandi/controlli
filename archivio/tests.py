@@ -11,6 +11,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from archivio import caricamento, deposito, ingresso, models, servizi
+from archivio.models import Irregolarita
 from archivio.models import (
     Assegnazione, Evento, Faldone, Fascicolo, FileCaricato, SoggettoDichiarato, SoggettoInIndagine,
 )
@@ -147,7 +148,7 @@ class ArchivioTest(ConUtenti):
         with self.assertRaises(servizi.OperazioneNonAmmessa):
             servizi.apri_indagine(self.anna, "   ")
 
-    def test_dall_azienda_non_si_risale_all_indagine(self):
+    def test_dall_azienda_risale_all_indagine_solo_chi_vi_e_assegnato(self):
         azienda = servizi.acquisisci_azienda(self.coe, "12345", "Alfa S.r.l.")
         indagine = self.apri_indagine()
         self.pagina(
@@ -157,8 +158,9 @@ class ArchivioTest(ConUtenti):
         collegamento = SoggettoInIndagine.objects.get()
         self.assertEqual((collegamento.fascicolo, collegamento.soggetto), (indagine, azienda.soggetto))
         self.assertContains(self.pagina(self.anna, "fascicolo", indagine.pk), "Alfa S.r.l.")
-        # il fascicolo dell'azienda non dice nulla dell'indagine, nemmeno a chi vi è assegnato
-        for utente in (self.anna, self.bruno, self.lettore):
+        # il fascicolo dell'azienda mostra l'indagine a chi vi è assegnato (n. 108); agli altri non dice nulla
+        self.assertContains(self.pagina(self.anna, "fascicolo", azienda.pk), "Tramontana")
+        for utente in (self.bruno, self.lettore):
             scheda = self.pagina(utente, "fascicolo", azienda.pk)
             self.assertEqual(scheda.status_code, 200)
             self.assertNotContains(scheda, "Tramontana")
@@ -205,6 +207,122 @@ def uno_zip(voci, nome="carico.zip"):
         for percorso, contenuto in voci:
             archivio.writestr(percorso, contenuto)
     return SimpleUploadedFile(nome, memoria.getvalue())
+
+
+class IrregolaritaTest(ConUtenti):
+    """L'indagine aperta dalla scheda di una società, i suoi documenti e le irregolarità che produce (n. 108)."""
+
+    def setUp(self):
+        self.alfa = servizi.acquisisci_azienda(self.coe, "10276", "Alfa S.r.l.")
+        self.beta = servizi.acquisisci_azienda(self.coe, "10230", "Beta S.r.l.")
+
+    def apri_dalla_societa(self, chi, azienda):
+        return self.pagina(chi, "faldone", models.INDAGINI, azione="apri_indagine_societa", fascicolo_societa=azienda.pk)
+
+    def indagine_su(self, azienda, chi=None):
+        return servizi.apri_indagine_sulla_societa(chi or self.anna, azienda.soggetto)
+
+    def test_i_tipi_sono_quelli_dell_analisi_di_rete(self):
+        from grafo import contratto
+
+        self.assertEqual(tuple(codice for codice, _ in models.TIPI_IRREGOLARITA), contratto.TIPI_IRREGOLARITA)
+
+    def test_dalla_scheda_della_societa_si_apre_l_indagine(self):
+        scheda = self.pagina(self.anna, "fascicolo", self.alfa.pk)
+        self.assertContains(scheda, "Apri un'indagine su questa società")
+        # chi non può aprire indagini e non è assegnato a nessuna non vede nemmeno il riquadro
+        self.assertNotContains(self.pagina(self.lettore, "fascicolo", self.alfa.pk), 'id="indagini"')
+        self.apri_dalla_societa(self.lettore, self.alfa)
+        self.assertFalse(Fascicolo.objects.filter(faldone__codice=models.INDAGINI).exists())
+
+        risposta = self.apri_dalla_societa(self.anna, self.alfa)
+        indagine = Fascicolo.objects.get(faldone__codice=models.INDAGINI)
+        self.assertRedirects(risposta, reverse("archivio:fascicolo", args=[indagine.pk]))
+        self.assertIn("10276", indagine.titolo)
+        self.assertIn("Alfa S.r.l.", indagine.titolo)
+        self.assertEqual(list(indagine.soggetti_in_indagine.values_list("soggetto", flat=True)), [self.alfa.soggetto_id])
+        self.assertEqual(list(indagine.assegnazioni.values_list("utente", flat=True)), [self.anna.pk])
+        # ora la scheda porta al fascicolo d'indagine, ma solo per chi vi è assegnato
+        self.assertContains(self.pagina(self.anna, "fascicolo", self.alfa.pk), reverse("archivio:fascicolo", args=[indagine.pk]))
+        self.assertNotContains(self.pagina(self.bruno, "fascicolo", self.alfa.pk), indagine.titolo)
+        self.assertEqual(servizi.indagini_della_societa(self.alfa.soggetto, self.bruno), [])
+
+    def test_i_documenti_dell_indagine_entrano_con_un_caricamento_riservato(self):
+        indagine = self.indagine_su(self.alfa)
+        risposta = self.pagina(self.anna, "fascicolo", indagine.pk, azione="nuovo_caricamento", titolo="Verbale e ingiunzione")
+        caricamento_nuovo = Fascicolo.objects.get(faldone__codice=models.CARICAMENTI)
+        self.assertRedirects(risposta, reverse("archivio:fascicolo", args=[caricamento_nuovo.pk]))
+        self.assertEqual((caricamento_nuovo.riservato_a, caricamento_nuovo.titolo), (indagine, "Verbale e ingiunzione"))
+        self.assertContains(self.pagina(self.anna, "fascicolo", indagine.pk), "Verbale e ingiunzione")
+        self.assertEqual(self.pagina(self.bruno, "fascicolo", caricamento_nuovo.pk).status_code, 404)
+
+    def test_un_irregolarita_ha_tipo_data_stato_e_note_e_cambia_stato(self):
+        indagine = self.indagine_su(self.alfa)
+        dati = {"societa": self.alfa.soggetto_id, "tipo_irregolarita": "falsa_fatturazione", "data": "2026-11-30",
+                "stato": models.IRREGOLARITA_IN_LAVORAZIONE, "note": "ingiunzione n. 12"}
+        self.pagina(self.anna, "fascicolo", indagine.pk, azione="registra_irregolarita", **dati)
+        irregolarita = Irregolarita.objects.get()
+        self.assertEqual(
+            (irregolarita.fascicolo, irregolarita.soggetto, irregolarita.tipo, irregolarita.data.isoformat(),
+             irregolarita.stato, irregolarita.note, irregolarita.registrata_da),
+            (indagine, self.alfa.soggetto, "falsa_fatturazione", "2026-11-30", "in_lavorazione", "ingiunzione n. 12", self.anna),
+        )
+        pagina = self.pagina(self.anna, "fascicolo", indagine.pk)
+        self.assertContains(pagina, "Falsa fatturazione")
+        # la stessa società non ha due volte lo stesso tipo nella stessa indagine; un altro tipo sì
+        risposta = self.pagina(self.anna, "fascicolo", indagine.pk, azione="registra_irregolarita", **dati)
+        self.assertContains(risposta, "aggiorna quella")
+        self.pagina(self.anna, "fascicolo", indagine.pk, azione="registra_irregolarita", **{**dati, "tipo_irregolarita": "triangolazione"})
+        self.assertEqual(Irregolarita.objects.count(), 2)
+
+        # dati sbagliati non registrano nulla e lo dicono
+        for sbagliato, atteso in (
+            ({"tipo_irregolarita": "inventato"}, "il tipo"), ({"stato": "boh"}, "lo stato"), ({"data": "ieri"}, "la data"),
+            ({"data": "2999-01-01"}, "nel futuro"), ({"societa": self.beta.soggetto_id}, "una società dell"),
+        ):
+            risposta = self.pagina(self.anna, "fascicolo", indagine.pk, azione="registra_irregolarita",
+                                   **{**dati, "tipo_irregolarita": "fuori_oggetto_licenza", **sbagliato})
+            self.assertContains(risposta, atteso)
+        self.assertEqual(Irregolarita.objects.count(), 2)
+
+        # il cambio di stato resta nel registro
+        self.pagina(self.anna, "fascicolo", indagine.pk, azione="aggiorna_irregolarita", riga=irregolarita.pk,
+                    data="2026-12-01", stato=models.IRREGOLARITA_DEFINITIVA, note="non impugnata")
+        irregolarita.refresh_from_db()
+        self.assertEqual((irregolarita.stato, irregolarita.data.isoformat(), irregolarita.note), ("definitiva", "2026-12-01", "non impugnata"))
+        self.assertTrue(indagine.eventi.filter(azione="irregolarità aggiornata", dettaglio__contains="da in lavorazione a definitiva").exists())
+        self.assertContains(self.pagina(self.anna, "fascicolo", self.alfa.pk), "definitiva")
+
+        # chi non è assegnato non registra e non aggiorna
+        with self.assertRaises(servizi.OperazioneNonAmmessa):
+            servizi.registra_irregolarita(indagine, self.alfa.soggetto_id, "fuori_oggetto_licenza", "2026-11-30", "definitiva", "", self.bruno)
+        with self.assertRaises(servizi.OperazioneNonAmmessa):
+            servizi.aggiorna_irregolarita(indagine, irregolarita.pk, "2026-11-30", "annullata", "", self.bruno)
+
+    def test_nel_faldone_si_cerca_per_coe_e_per_irregolarita_prodotta(self):
+        su_alfa, su_beta, vuota = self.indagine_su(self.alfa), self.indagine_su(self.beta), self.indagine_su(self.alfa)
+        altrui = self.indagine_su(self.alfa, self.bruno)
+        servizi.registra_irregolarita(su_alfa, self.alfa.soggetto_id, "falsa_fatturazione", "2026-11-30", "definitiva", "", self.anna)
+        servizi.registra_irregolarita(su_beta, self.beta.soggetto_id, "triangolazione", "2026-11-30", "annullata", "", self.anna)
+        servizi.registra_irregolarita(altrui, self.alfa.soggetto_id, "falsa_fatturazione", "2026-11-30", "definitiva", "", self.bruno)
+
+        def trovate(**filtri):
+            self.client.force_login(self.anna)
+            pagina = self.client.get(reverse("archivio:faldone", args=[models.INDAGINI]), filtri)
+            return {f.pk for f in pagina.context["fascicoli"]}
+
+        self.assertEqual(trovate(), {su_alfa.pk, su_beta.pk, vuota.pk})   # mai quella di Bruno
+        for scritto in ("10276", "COE10276", "coe 10276"):
+            self.assertEqual(trovate(q=scritto), {su_alfa.pk, vuota.pk}, scritto)
+        self.assertEqual(trovate(tipo="falsa_fatturazione"), {su_alfa.pk})
+        self.assertEqual(trovate(tipo="triangolazione"), {su_beta.pk})
+        self.assertEqual(trovate(tipo="triangolazione", stato="definitiva"), set())
+        self.assertEqual(trovate(stato="annullata"), {su_beta.pk})
+        self.assertEqual(trovate(q="10276", tipo="falsa_fatturazione"), {su_alfa.pk})
+        self.client.force_login(self.anna)
+        pagina = self.client.get(reverse("archivio:faldone", args=[models.INDAGINI]), {"tipo": "falsa_fatturazione"})
+        self.assertContains(pagina, "Falsa fatturazione")
+        self.assertContains(pagina, "Alfa S.r.l.")
 
 
 class CaricamentoTest(ConUtenti):

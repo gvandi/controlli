@@ -23,6 +23,7 @@ from django.shortcuts import redirect, render
 
 from archivio import caricamento
 from archivio import models as archivio
+from archivio import servizi as servizi_archivio
 from archivio.models import Fascicolo, FileCaricato
 from soggetti import servizi as anagrafica
 
@@ -194,6 +195,8 @@ def soggetto(request, numero):
         "scheda": scheda,
         "documenti": coda.documenti_del_soggetto(fascicolo.soggetto, request.user),
         "altre": coda.altre_informazioni(fascicolo.soggetto, request.user),
+        "indagini": servizi_archivio.indagini_della_societa(fascicolo.soggetto, request.user),
+        "puo_aprire_indagini": request.user.has_perm("archivio.apre_indagini"),
         "note": sum(1 for riga in scheda if not riga["mancante"]),
         "mancanti": sum(1 for riga in scheda if riga["mancante"]),
     })

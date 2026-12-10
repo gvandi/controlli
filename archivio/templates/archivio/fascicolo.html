@@ -60,7 +60,7 @@
 
 <div class="scheda">
   <h2>{% translate "Società dell'indagine" %}</h2>
-  <p class="tenue">{% translate "Questo elenco si vede solo da qui: dal fascicolo della società non si risale all'indagine." %}</p>
+  <p class="tenue">{% translate "Dalla scheda di una società l'indagine si vede solo se si è fra le persone assegnate." %}</p>
   <table>
     {% for s in soggetti %}
       <tr>
@@ -91,6 +91,96 @@
     <p><button type="submit">{% translate "Aggiungi la società" %}</button></p>
   </form>
 </div>
+
+<div class="scheda" id="irregolarita">
+  <h2>{% translate "Irregolarità prodotte dall'indagine" %}</h2>
+  <p class="tenue">{% translate "Un'irregolarità è a carico di una società dell'indagine. Lo stato dice a che punto è il provvedimento: per l'analisi contano quelle in lavorazione e quelle definitive, non le annullate." %}</p>
+  <table>
+    <tr><th>{% translate "Società" %}</th><th>{% translate "Tipo" %}</th><th>{% translate "Data, stato e note" %}</th></tr>
+    {% for i in irregolarita %}
+      <tr>
+        <td>{{ i.societa }}</td>
+        <td>{{ i.riga.get_tipo_display }}</td>
+        <td>
+          <form method="post">{% csrf_token %}
+            <input type="hidden" name="azione" value="aggiorna_irregolarita"><input type="hidden" name="riga" value="{{ i.riga.pk }}">
+            <input type="date" name="data" value="{{ i.riga.data|date:'Y-m-d' }}" max="{{ oggi }}" required aria-label="{% translate 'Data' %}" style="width:auto;display:inline-block">
+            <select name="stato" aria-label="{% translate 'Stato' %}" style="width:auto;display:inline-block">
+              {% for codice, nome in stati_irregolarita %}<option value="{{ codice }}"{% if codice == i.riga.stato %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+            </select>
+            <input type="text" name="note" value="{{ i.riga.note }}" aria-label="{% translate 'Note' %}" placeholder="{% translate 'Note' %}">
+            <button type="submit" class="secondario">{% translate "Salva" %}</button>
+          </form>
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="3" class="tenue">{% translate "Nessuna irregolarità registrata." %}</td></tr>
+    {% endfor %}
+  </table>
+  {% if soggetti %}
+  <h3>{% translate "Registra un'irregolarità" %}</h3>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="azione" value="registra_irregolarita">
+    <label for="societa">{% translate "Società" %}</label>
+    <select id="societa" name="societa">
+      {% for s in soggetti %}<option value="{{ s.riga.soggetto_id }}">{{ s.etichetta }}</option>{% endfor %}
+    </select>
+    <label for="tipo_irregolarita">{% translate "Tipo di irregolarità" %}</label>
+    <select id="tipo_irregolarita" name="tipo_irregolarita">
+      {% for codice, nome in tipi_irregolarita %}<option value="{{ codice }}">{{ nome }}</option>{% endfor %}
+    </select>
+    <label for="data_irregolarita">{% translate "Data" %}</label>
+    <input type="date" id="data_irregolarita" name="data" value="{{ oggi }}" max="{{ oggi }}" required>
+    <label for="stato_irregolarita">{% translate "Stato" %}</label>
+    <select id="stato_irregolarita" name="stato">
+      {% for codice, nome in stati_irregolarita %}<option value="{{ codice }}">{{ nome }}</option>{% endfor %}
+    </select>
+    <label for="note_irregolarita">{% translate "Note" %}</label>
+    <input type="text" id="note_irregolarita" name="note">
+    <p><button type="submit">{% translate "Registra" %}</button></p>
+  </form>
+  {% else %}
+    <p class="tenue">{% translate "Per registrare un'irregolarità aggiungi prima una società all'indagine." %}</p>
+  {% endif %}
+</div>
+
+<div class="scheda" id="documenti">
+  <h2>{% translate "Documenti dell'indagine" %}</h2>
+  <p class="tenue">{% translate "Verbale, ingiunzione e ogni altro documento entrano con un caricamento riservato a questa indagine: li vedono solo le persone assegnate e non entrano nell'analisi di rete." %}</p>
+  <table>
+    {% for c in caricamenti %}
+      <tr>
+        <td><a href="{% url 'archivio:fascicolo' c.fascicolo.pk %}">{{ c.fascicolo.titolo }}</a></td>
+        <td>{{ c.fascicolo.stato }}</td>
+        <td class="tenue">{% blocktranslate count n=c.file %}{{ n }} file{% plural %}{{ n }} file{% endblocktranslate %}</td>
+        <td class="tenue">{{ c.fascicolo.creato_il|date:"Y-m-d" }}</td>
+      </tr>
+    {% empty %}
+      <tr><td class="tenue">{% translate "Nessun documento caricato." %}</td></tr>
+    {% endfor %}
+  </table>
+  {% if puo_caricare %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="azione" value="nuovo_caricamento">
+    <label for="titolo_documenti">{% translate "Titolo del caricamento (per esempio: Verbale e ingiunzione)" %}</label>
+    <input type="text" id="titolo_documenti" name="titolo" maxlength="200">
+    <p><button type="submit">{% translate "Carica documenti in questa indagine" %}</button></p>
+  </form>
+  {% endif %}
+</div>
+
+<div class="scheda">
+  <h2>{% translate "Registro" %}</h2>
+  <table>
+    {% for e in registro %}
+      <tr><td class="tenue">{{ e.quando|date:"Y-m-d H:i" }}</td><td>{{ e.utente.get_username|default:"-" }}</td><td>{{ e.azione }}</td><td class="tenue">{{ e.dettaglio }}</td></tr>
+    {% empty %}
+      <tr><td class="tenue">{% translate "Nessun evento." %}</td></tr>
+    {% endfor %}
+  </table>
+</div>
 {% elif identificativi %}
 <div class="scheda">
   <h2>{% translate "Identificativi" %}</h2>
@@ -101,6 +191,7 @@
   </table>
   <p><a class="bottone" href="{% url 'elaborazione:soggetto' fascicolo.pk %}">{% translate "Scheda: ciò che si sa di questa società" %}</a></p>
 </div>
+{% include "archivio/_indagini_della_societa.html" %}
 <div class="scheda">
   <h2>{% translate "File che riguardano questa società" %}</h2>
   <p class="tenue">{% translate "I file restano nel caricamento in cui sono arrivati. Vedi solo quelli dei caricamenti a te visibili." %}</p>

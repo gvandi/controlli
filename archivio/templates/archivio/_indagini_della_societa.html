@@ -1,0 +1,40 @@
+{% load i18n %}
+{% comment %}
+  Le indagini che riguardano una società, fra quelle che l'utente può vedere, e il pulsante per aprirne una
+  (DECISIONI.md, n. 108). Vuole: fascicolo (quello della società), indagini (servizi.indagini_della_societa)
+  e puo_aprire_indagini. A chi non è assegnato a nessuna indagine e non può aprirne non mostra nulla.
+{% endcomment %}
+{% if indagini or puo_aprire_indagini %}
+<div class="scheda" id="indagini">
+  <h2>{% translate "Indagini" %}</h2>
+  <p class="tenue">{% translate "Vedi solo le indagini a cui sei assegnato. Documenti e note di un'indagine stanno nel suo fascicolo." %}</p>
+  {% if indagini %}
+  <table>
+    <tr><th>{% translate "Fascicolo d'indagine" %}</th><th>{% translate "Aperto il" %}</th><th>{% translate "Irregolarità a carico di questa società" %}</th></tr>
+    {% for i in indagini %}
+      <tr>
+        <td><a href="{% url 'archivio:fascicolo' i.pk %}">{{ i.titolo }}</a></td>
+        <td>{{ i.creato_il|date:"Y-m-d" }}</td>
+        <td>
+          {% for r in i.irregolarita_della_societa %}
+            <div>{{ r.get_tipo_display }} &middot; <strong>{{ r.get_stato_display|lower }}</strong> <span class="tenue">({{ r.data|date:"Y-m-d" }})</span></div>
+          {% empty %}<span class="tenue">{% translate "nessuna registrata" %}</span>
+          {% endfor %}
+        </td>
+      </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if puo_aprire_indagini %}
+    <form method="post" action="{% url 'archivio:faldone' 'INDAGINI' %}">
+      {% csrf_token %}
+      <input type="hidden" name="azione" value="apri_indagine_societa">
+      <input type="hidden" name="fascicolo_societa" value="{{ fascicolo.pk }}">
+      <p>
+        <button type="submit">{% translate "Apri un'indagine su questa società" %}</button>
+        <span class="tenue">{% translate "Nasce un fascicolo riservato, visibile solo a te e a chi vi assegnerai." %}</span>
+      </p>
+    </form>
+  {% endif %}
+</div>
+{% endif %}
