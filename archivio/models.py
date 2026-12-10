@@ -21,7 +21,15 @@ questo le indagini. Ogni elenco, conteggio e ricerca parte da
 Fascicolo.objects.visibili_a(utente): è l'unico punto in cui la regola è scritta.
 
 Il legame fra un'indagine e i soggetti che riguarda (SoggettoInIndagine) si
-raggiunge solo dal fascicolo d'indagine: dall'azienda non si risale alle indagini.
+raggiunge dal fascicolo d'indagine. Dalla scheda di una società si arriva alle sole
+indagini che l'utente può già vedere (quelle a cui è assegnato): agli altri la scheda
+non dice nemmeno che esistono (DECISIONI.md, n. 108).
+
+IRREGOLARITÀ (DECISIONI.md, n. 108). Un'indagine può produrre una o più irregolarità:
+ognuna riguarda una società dell'indagine, ha un tipo (gli stessi dell'analisi di rete),
+una data, delle note e uno stato: in lavorazione, definitiva, annullata. La registra a
+mano una persona assegnata all'indagine. Un'irregolarità è sempre "accertata": lo stato
+dice a che punto è il provvedimento, non se il fatto è stato rilevato.
 """
 from django.conf import settings
 from django.db import models
@@ -48,6 +56,25 @@ NATURE = (
     ("dati_economici", "Dati economici"),
     ("altro", "Altro"),
 )
+
+# Tipi di irregolarità: gli stessi codici di grafo.contratto.TIPI_IRREGOLARITA (lo verifica una prova)
+TIPI_IRREGOLARITA = (
+    ("triangolazione", "Triangolazione"),
+    ("falsa_fatturazione", "Falsa fatturazione"),
+    ("fuori_oggetto_licenza", "Attività fuori dall'oggetto della licenza"),
+    ("prodotti_diversi_dal_pubblicizzato", "Prodotti diversi da quelli pubblicizzati"),
+)
+
+# Stati di un'irregolarità. Per l'analisi contano quelle in lavorazione e definitive.
+IRREGOLARITA_IN_LAVORAZIONE = "in_lavorazione"
+IRREGOLARITA_DEFINITIVA = "definitiva"
+IRREGOLARITA_ANNULLATA = "annullata"
+STATI_IRREGOLARITA = (
+    (IRREGOLARITA_IN_LAVORAZIONE, "In lavorazione"),
+    (IRREGOLARITA_DEFINITIVA, "Definitiva"),
+    (IRREGOLARITA_ANNULLATA, "Annullata"),
+)
+STATI_CHE_CONTANO = (IRREGOLARITA_IN_LAVORAZIONE, IRREGOLARITA_DEFINITIVA)
 
 # Codici dei faldoni creati dalla migrazione iniziale
 CARICAMENTI = "CARICAMENTI"
@@ -151,6 +178,33 @@ class SoggettoInIndagine(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["fascicolo", "soggetto"], name="soggetto_in_indagine_unico"),
         ]
+
+
+class Irregolarita(models.Model):
+    """Un'irregolarità prodotta da un'indagine, a carico di una società dell'indagine."""
+
+    fascicolo = models.ForeignKey(Fascicolo, on_delete=models.CASCADE, related_name="irregolarita")
+    soggetto = models.ForeignKey("soggetti.Soggetto", on_delete=models.PROTECT, related_name="+")
+    tipo = models.CharField(max_length=60, choices=TIPI_IRREGOLARITA)
+    data = models.DateField()
+    stato = models.CharField(max_length=20, choices=STATI_IRREGOLARITA, default=IRREGOLARITA_IN_LAVORAZIONE)
+    note = models.TextField(blank=True, default="")
+    registrata_da = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    registrata_il = models.DateTimeField(auto_now_add=True)
+    aggiornata_il = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "irregolarità"
+        verbose_name_plural = "irregolarità"
+        ordering = ["-data", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["fascicolo", "soggetto", "tipo"], name="irregolarita_unica"),
+        ]
+
+    def __str__(self):
+        return f"{self.get_tipo_display()} ({self.get_stato_display().lower()})"
 
 
 # =====================================================================

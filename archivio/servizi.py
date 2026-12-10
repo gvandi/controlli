@@ -2,12 +2,15 @@
 Operazioni sull'archivio. Le pagine (views.py) non scrivono mai direttamente
 nelle tabelle: passano da qui, così le regole stanno in un posto solo.
 """
+import datetime
+
 from django.db import transaction
+from django.db.models import Q
 
 from soggetti import servizi as anagrafica
 
 from . import models
-from .models import Assegnazione, CollegamentoFile, Faldone, Fascicolo, SoggettoInIndagine
+from .models import Assegnazione, CollegamentoFile, Evento, Faldone, Fascicolo, Irregolarita, SoggettoInIndagine
 
 
 class OperazioneNonAmmessa(Exception):
@@ -107,6 +110,128 @@ def aggiungi_soggetto(fascicolo, tipo, valore, da, nota=""):
 def togli_soggetto(fascicolo, numero, da):
     _solo_assegnati(fascicolo, da)
     SoggettoInIndagine.objects.filter(fascicolo=fascicolo, pk=numero).delete()
+
+
+# =====================================================================
+# INDAGINE SU UNA SOCIETÀ E IRREGOLARITÀ (DECISIONI.md, n. 108)
+# =====================================================================
+def apri_indagine_sulla_societa(utente, soggetto):
+    """
+    Apre un fascicolo d'indagine dalla scheda di una società: il titolo porta nome e
+    identificativi (il COE è la chiave con cui lo si ritrova) e la società è già nell'indagine.
+    """
+    with transaction.atomic():
+        fascicolo = apri_indagine(utente, f"Indagine - {anagrafica.etichetta(soggetto)}")
+        SoggettoInIndagine.objects.create(fascicolo=fascicolo, soggetto=soggetto, aggiunto_da=utente)
+        _evento(fascicolo, utente, "indagine aperta", "dalla scheda della società")
+    return fascicolo
+
+
+def indagini_della_societa(soggetto, utente):
+    """
+    Le indagini che riguardano la società FRA QUELLE CHE L'UTENTE PUÒ VEDERE, dalla più recente,
+    ognuna con .irregolarita_della_societa. A chi non è assegnato l'elenco è vuoto: non si
+    capisce nemmeno che un'indagine esiste.
+    """
+    indagini = list(
+        Fascicolo.objects.visibili_a(utente)
+        .filter(faldone__codice=models.INDAGINI, soggetti_in_indagine__soggetto=soggetto)
+        .distinct().order_by("-creato_il")
+    )
+    per_indagine = {}
+    for riga in Irregolarita.objects.filter(fascicolo__in=indagini, soggetto=soggetto):
+        per_indagine.setdefault(riga.fascicolo_id, []).append(riga)
+    for indagine in indagini:
+        indagine.irregolarita_della_societa = per_indagine.get(indagine.pk, [])
+    return indagini
+
+
+def _evento(fascicolo, utente, azione, dettaglio=""):
+    Evento.objects.create(fascicolo=fascicolo, utente=utente, azione=azione[:30], dettaglio=dettaglio[:500])
+
+
+def _data(testo):
+    try:
+        data = datetime.date.fromisoformat((testo or "").strip())
+    except ValueError:
+        raise OperazioneNonAmmessa("Indicare la data dell'irregolarità (giorno, mese, anno).") from None
+    if data > datetime.date.today():
+        raise OperazioneNonAmmessa("La data dell'irregolarità non può essere nel futuro.")
+    return data
+
+
+def _scelta(valore, scelte, che_cosa):
+    if valore not in dict(scelte):
+        raise OperazioneNonAmmessa(f"Scegliere {che_cosa}.")
+    return valore
+
+
+def registra_irregolarita(fascicolo, numero_soggetto, tipo, data, stato, note, da):
+    """
+    Registra un'irregolarità prodotta dall'indagine a carico di una delle sue società.
+    La stessa società non può avere due volte lo stesso tipo nella stessa indagine: si
+    aggiorna quella che c'è.
+    """
+    _solo_assegnati(fascicolo, da)
+    riga = fascicolo.soggetti_in_indagine.filter(soggetto_id=numero_soggetto).first()
+    if riga is None:
+        raise OperazioneNonAmmessa("Scegliere una società dell'indagine.")
+    tipo = _scelta(tipo, models.TIPI_IRREGOLARITA, "il tipo di irregolarità")
+    stato = _scelta(stato, models.STATI_IRREGOLARITA, "lo stato")
+    data = _data(data)
+    if Irregolarita.objects.filter(fascicolo=fascicolo, soggetto_id=numero_soggetto, tipo=tipo).exists():
+        raise OperazioneNonAmmessa(
+            "Per questa società l'indagine ha già un'irregolarità di questo tipo: aggiorna quella."
+        )
+    irregolarita = Irregolarita.objects.create(
+        fascicolo=fascicolo, soggetto_id=numero_soggetto, tipo=tipo, data=data, stato=stato,
+        note=(note or "").strip(), registrata_da=da,
+    )
+    _evento(fascicolo, da, "irregolarità registrata", f"{irregolarita.get_tipo_display()}, {irregolarita.get_stato_display().lower()}")
+    return irregolarita
+
+
+def aggiorna_irregolarita(fascicolo, numero, data, stato, note, da):
+    """Cambia data, stato e note di un'irregolarità dell'indagine. Il passaggio di stato resta nel registro."""
+    _solo_assegnati(fascicolo, da)
+    irregolarita = Irregolarita.objects.filter(fascicolo=fascicolo, pk=numero).first()
+    if irregolarita is None:
+        raise OperazioneNonAmmessa("Irregolarità non trovata in questa indagine.")
+    prima = irregolarita.get_stato_display().lower()
+    irregolarita.stato = _scelta(stato, models.STATI_IRREGOLARITA, "lo stato")
+    irregolarita.data = _data(data)
+    irregolarita.note = (note or "").strip()
+    irregolarita.save()
+    dopo = irregolarita.get_stato_display().lower()
+    _evento(
+        fascicolo, da, "irregolarità aggiornata",
+        f"{irregolarita.get_tipo_display()}: " + (f"da {prima} a {dopo}" if prima != dopo else f"resta {dopo}"),
+    )
+    return irregolarita
+
+
+def cerca_indagini(fascicoli, cerca="", tipo="", stato=""):
+    """
+    Restringe dei fascicoli d'indagine (già limitati a quelli visibili): per titolo o per
+    identificativo di una loro società ("10276" e "COE10276" trovano lo stesso), e per tipo
+    e stato di un'irregolarità che hanno prodotto.
+    """
+    if cerca:
+        cifre = "".join(c for c in cerca if c.isdigit())
+        filtro = Q(titolo__icontains=cerca) | Q(
+            soggetti_in_indagine__soggetto__identificativi__valore_normalizzato__icontains=cerca
+        )
+        if cifre and cifre != cerca:
+            filtro |= Q(soggetti_in_indagine__soggetto__identificativi__valore_normalizzato__icontains=cifre)
+        fascicoli = fascicoli.filter(filtro)
+    if tipo or stato:
+        righe = Irregolarita.objects.all()
+        if tipo:
+            righe = righe.filter(tipo=tipo)
+        if stato:
+            righe = righe.filter(stato=stato)
+        fascicoli = fascicoli.filter(pk__in=righe.values("fascicolo"))
+    return fascicoli.distinct()
 
 
 def collega_file_all_azienda(file, soggetto, origine):
