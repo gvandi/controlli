@@ -1,6 +1,6 @@
 # Registro delle novità
 
-Versione corrente: 40
+Versione corrente: 41
 
 Elenco completo delle novità rispetto alla versione 12 (ultimo file unico di partenza).
 È l'UNICO posto in cui le novità si scrivono a mano: `aggiorna_intestazioni.py` ricopia
@@ -87,6 +87,7 @@ Dalla 20 il numero di versione del codice è un intero.
 - [37] (calcolo) La fotografia dei dati reali accetta i criteri di ammissione (elaborazione/ammissione.py): con quelli larghi entrano anche i documenti non confermati, con i ruoli proposti dal modello, segnati come non verificati; la descrizione della fotografia ricorda i criteri, il resoconto conta i rapporti non verificati, la diagnosi dice «può entrare, come NON VERIFICATO».
 - [38] (calcolo) Nuova funzione stato_dei_dati() in dati_reali.py: dice se la fotografia in uso (la più recente con un calcolo) è quella che l'archivio darebbe ora, confrontando l'impronta dei dati, per ogni combinazione dei criteri sui documenti; le pagine la usano per l'avviso «dati non aggiornati». fotografa() e stato_dei_dati() leggono l'archivio con la stessa funzione _ingresso().
 - [40] (calcolo) La fotografia dei dati reali porta le irregolarità registrate nei fascicoli d'indagine (dati_reali.irregolarita_dall_archivio): le definitive sono visibili e rendono la società «ispezionata»; quelle in lavorazione entrano con visibile = falso, per il solo addestramento; le annullate non entrano. Una società con un'irregolarità è un nodo anche senza documenti. Un cambio di stato dà una nuova fotografia.
+- [41] (calcolo) La fotografia dei dati reali porta anche i controlli chiusi senza rilievi (dati_reali.senza_rilievi_dall_archivio): la società risulta «ispezionata» senza irregolarità, cioè «verificata senza rilievi», ed è un nodo anche senza documenti. Sono gli esempi negativi per l'addestramento.
 
 ## interrogazione
 

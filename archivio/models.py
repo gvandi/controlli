@@ -27,7 +27,8 @@ non dice nemmeno che esistono (DECISIONI.md, n. 108).
 
 IRREGOLARITÀ (DECISIONI.md, n. 108). Un'indagine può produrre una o più irregolarità:
 ognuna riguarda una società dell'indagine, ha un tipo (gli stessi dell'analisi di rete),
-una data, delle note e uno stato: in lavorazione, definitiva, annullata. La registra a
+una data, delle note e uno stato: in lavorazione, definitiva, annullata. Il controllo su
+una società può anche chiudersi "senza rilievi" (SoggettoInIndagine.esito, n. 110). La registra a
 mano una persona assegnata all'indagine. Un'irregolarità è sempre "accertata": lo stato
 dice a che punto è il provvedimento, non se il fatto è stato rilevato.
 """
@@ -75,6 +76,12 @@ STATI_IRREGOLARITA = (
     (IRREGOLARITA_ANNULLATA, "Annullata"),
 )
 STATI_CHE_CONTANO = (IRREGOLARITA_IN_LAVORAZIONE, IRREGOLARITA_DEFINITIVA)
+
+# Esito del controllo su una società di un'indagine (DECISIONI.md, n. 110). Vuoto = controllo in corso.
+# "Senza rilievi" è l'esempio negativo che serve all'addestramento: controllata e trovata in regola.
+ESITO_IN_CORSO = ""
+ESITO_SENZA_RILIEVI = "senza_rilievi"
+ESITI_DEL_CONTROLLO = ((ESITO_IN_CORSO, "Controllo in corso"), (ESITO_SENZA_RILIEVI, "Chiuso senza rilievi"))
 
 # Codici dei faldoni creati dalla migrazione iniziale
 CARICAMENTI = "CARICAMENTI"
@@ -167,6 +174,9 @@ class SoggettoInIndagine(models.Model):
     fascicolo = models.ForeignKey(Fascicolo, on_delete=models.CASCADE, related_name="soggetti_in_indagine")
     soggetto = models.ForeignKey("soggetti.Soggetto", on_delete=models.PROTECT, related_name="+")
     nota = models.CharField(max_length=255, blank=True, default="")
+    # Esito del controllo su questa società, con la data in cui si è chiuso
+    esito = models.CharField(max_length=20, blank=True, default="", choices=ESITI_DEL_CONTROLLO)
+    esito_il = models.DateField(null=True, blank=True)
     aggiunto_da = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

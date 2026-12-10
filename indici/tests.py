@@ -255,6 +255,16 @@ class IrregolaritaNeiDatiTest(TestCase):
         self.assertEqual(interrogazione.irregolarita_accertate(self.nel_grafo("20000")), [])
         self.assertIn("Non ispezionato", interrogazione.stato_compliance(self.nel_grafo("20000")))
 
+        # un controllo chiuso senza rilievi: la società è "verificata senza rilievi" (n. 110)
+        riga = indagine.soggetti_in_indagine.get(soggetto=anagrafica.trova(self.coe, "54321"))
+        servizi_archivio.segna_esito(indagine, riga.pk, "senza_rilievi", "2026-12-01", self.anna)
+        con_esito = calcolo.esegui()["versione_dati"]
+        self.assertNotEqual(con_esito, versione)
+        versione = con_esito
+        interrogazione.chiudi()
+        self.assertEqual(interrogazione.stato_compliance(self.nel_grafo("54321")), "Verificato senza rilievi")
+        self.assertIn("Non ispezionato", interrogazione.stato_compliance(self.nel_grafo("20000")))
+
         # senza novità la fotografia resta; un cambio di stato ne dà un'altra, e fino al calcolo c'è l'avviso
         self.assertEqual(calcolo.esegui()["versione_dati"], versione)
         self.assertTrue(calcolo.stato_per_le_pagine()["aggiornati"])

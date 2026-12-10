@@ -36,6 +36,7 @@
       <select id="tipo_cercato" name="tipo">
         <option value="">{% translate "qualsiasi, anche nessuna" %}</option>
         {% for codice, nome in tipi_irregolarita %}<option value="{{ codice }}"{% if codice == tipo_cercato %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+        <option value="senza_rilievi"{% if tipo_cercato == "senza_rilievi" %} selected{% endif %}>{% translate "nessuna: controllo chiuso senza rilievi" %}</option>
       </select>
       <label for="stato_cercato">{% translate "Stato" %}</label>
       <select id="stato_cercato" name="stato">
