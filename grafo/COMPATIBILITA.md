@@ -144,6 +144,11 @@ colonne con valore predefinito. Il parametro `token_personali_ammessi` è il pri
 interruttore del sistema: permette di spegnere la via vecchia (token copiati a mano) solo
 quando la nuova (OAuth) è collaudata, senza rilasciare codice.
 
+La versione 40 porta lo schema a 4.3 con `0006_irregolarita_visibile`: una colonna con valore
+predefinito su `grafo_irregolarita`. È un'espansione, ma i lettori dichiarano `~=4.3`: un
+lettore fermo alla 4.2 non conosce la colonna e mostrerebbe anche le irregolarità ancora in
+lavorazione, che devono restare riservate. Qui quindi codice e migrazione si rilasciano insieme.
+
 ### Lista di controllo per una modifica di schema
 
 1. Stabilire se la modifica aggiunge o toglie (tabella del punto 1).

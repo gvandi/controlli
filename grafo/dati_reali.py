@@ -1,6 +1,6 @@
 # >>> NOVITA (generato da aggiorna_intestazioni.py da NOVITA.md: non modificare a mano)
 #
-#   dati_reali.py  -  app grafo, VERSIONE 39
+#   dati_reali.py  -  app grafo, VERSIONE 40
 #
 #   NOVITÀ RISPETTO ALLA VERSIONE 12  ([NN] = versione che ha introdotto la novità)
 #   Parte del registro: calcolo
@@ -82,6 +82,11 @@
 #        dei dati, per ogni combinazione dei criteri sui documenti; le pagine la usano per
 #        l'avviso «dati non aggiornati». fotografa() e stato_dei_dati() leggono l'archivio con
 #        la stessa funzione _ingresso().
+#   [40] La fotografia dei dati reali porta le irregolarità registrate nei fascicoli d'indagine
+#        (dati_reali.irregolarita_dall_archivio): le definitive sono visibili e rendono la
+#        società «ispezionata»; quelle in lavorazione entrano con visibile = falso, per il solo
+#        addestramento; le annullate non entrano. Una società con un'irregolarità è un nodo
+#        anche senza documenti. Un cambio di stato dà una nuova fotografia.
 #
 # <<< NOVITA
 """
@@ -125,8 +130,10 @@ from soggetti import servizi as anagrafica
 from soggetti.models import DatiPerPeriodo
 from soggetti.models import Soggetto as SoggettoAnagrafica
 
+from archivio import models as archivio
+
 from . import contratto, scrittura
-from .models import DatiSoggetto, Relazione, Soggetto, VersioneDati
+from .models import DatiSoggetto, IrregolaritaAccertata, Relazione, Soggetto, VersioneDati
 
 PREFISSO = "ANAG-"
 
@@ -316,6 +323,25 @@ def _identificativi(soggetto):
     return coe, (str(righe[0]) if righe else "")
 
 
+def irregolarita_dall_archivio():
+    """
+    Le irregolarità registrate nei fascicoli d'indagine che contano per l'analisi (DECISIONI.md, n. 108-109):
+        {numero del soggetto in anagrafica: {tipo: visibile}}
+    Contano quelle in lavorazione e definitive, non le annullate. "visibile" è vero se almeno
+    un'irregolarità di quel tipo è DEFINITIVA: solo allora chat, mappa e pagine la mostrano. Una
+    ancora in lavorazione entra nei dati per l'addestramento, ma non si mostra a nessuno: direbbe
+    a chiunque consulti l'analisi che su quella società c'è un'indagine in corso.
+    """
+    esito = {}
+    righe = archivio.Irregolarita.objects.filter(
+        stato__in=archivio.STATI_CHE_CONTANO, tipo__in=contratto.TIPI_IRREGOLARITA
+    ).values_list("soggetto_id", "tipo", "stato")
+    for soggetto, tipo, stato in righe:
+        del_soggetto = esito.setdefault(soggetto, {})
+        del_soggetto[tipo] = del_soggetto.get(tipo, False) or stato == archivio.IRREGOLARITA_DEFINITIVA
+    return esito
+
+
 def _ingresso(criteri):
     """
     Ciò che l'archivio darebbe ORA a una fotografia, senza scrivere nulla:
@@ -327,7 +353,14 @@ def _ingresso(criteri):
     nodi = {s.pk: s for s in SoggettoAnagrafica.objects.filter(dati_per_periodo__isnull=False).distinct()}
     for mittente, destinatario, _ in archi:
         nodi[mittente.pk], nodi[destinatario.pk] = mittente, destinatario
-    ingresso = {"archi": archi, "esclusi": esclusi, "nodi": nodi, "schede": {}, "righe": [], "impronta": None}
+    # una società con un'irregolarità è un nodo anche se non ha ancora documenti né dati per periodo
+    irregolarita = irregolarita_dall_archivio()
+    for soggetto in SoggettoAnagrafica.objects.filter(pk__in=[n for n in irregolarita if n not in nodi]):
+        nodi[soggetto.pk] = soggetto
+    ingresso = {
+        "archi": archi, "esclusi": esclusi, "nodi": nodi, "schede": {}, "righe": [], "impronta": None,
+        "irregolarita": irregolarita,
+    }
     if not nodi:
         return ingresso
     ingresso["schede"] = {
@@ -346,7 +379,12 @@ def _ingresso(criteri):
             "classe_dipendenti", "classe_fatturato",
         )
     )
-    ingresso["impronta"] = scrittura._impronta("dati reali", ingresso["schede"], ingresso["righe"], per_periodo)
+    # Anche le irregolarità: un cambio di stato dà un'altra fotografia. Senza irregolarità l'impronta
+    # è quella di prima della versione 40, così le fotografie già registrate restano valide.
+    accertate = sorted((numero, tipo, visibile) for numero, tipi in irregolarita.items() for tipo, visibile in tipi.items())
+    ingresso["impronta"] = scrittura._impronta(
+        "dati reali", ingresso["schede"], ingresso["righe"], per_periodo, *([accertate] if accertate else [])
+    )
     return ingresso
 
 
@@ -414,6 +452,7 @@ def fotografa(descrizione="dati reali dall'archivio", criteri=None):
     """
     Registra la fotografia dei dati reali e restituisce un resoconto:
         {"versione_dati", "nuova": bool, "soggetti": n, "relazioni": n, "non_verificate": n,
+         "irregolarita": n (definitive, visibili), "irregolarita_non_mostrate": n (in lavorazione),
          "criteri": Criteri, "esclusi": {motivo: quanti}}
     criteri dice che cosa è ammesso oltre ai documenti confermati (None = quelli predefiniti):
     la scelta è scritta nella descrizione della fotografia, e ogni rapporto non verificato lo dice nel nome.
@@ -423,7 +462,10 @@ def fotografa(descrizione="dati reali dall'archivio", criteri=None):
     criteri = criteri or ammissione.predefiniti()
     ingresso = _ingresso(criteri)
     archi, nodi, schede, righe, impronta = (ingresso[k] for k in ("archi", "nodi", "schede", "righe", "impronta"))
+    irregolarita = ingresso["irregolarita"]
     resoconto = {
+        "irregolarita": sum(1 for tipi in irregolarita.values() for visibile in tipi.values() if visibile),
+        "irregolarita_non_mostrate": sum(1 for tipi in irregolarita.values() for visibile in tipi.values() if not visibile),
         "versione_dati": None, "nuova": False, "soggetti": len(nodi), "relazioni": len(archi), "esclusi": ingresso["esclusi"],
         "non_verificate": sum(1 for _, _, documento in archi if not documento.confermato), "criteri": criteri,
     }
@@ -447,9 +489,16 @@ def fotografa(descrizione="dati reali dall'archivio", criteri=None):
     DatiSoggetto.objects.bulk_create([
         DatiSoggetto(
             versione_dati=versione_dati, soggetto_id=chiave[numero], nome=nome[:255],
-            nr_iscrizione=iscrizione[:80], id_fiscale=fiscale[:80], ispezionata=False,
+            nr_iscrizione=iscrizione[:80], id_fiscale=fiscale[:80],
+            # "ispezionata" si vede in chat: lo è solo chi ha un'irregolarità DEFINITIVA. Chi ne ha solo
+            # in lavorazione ha comunque un'etichetta per l'addestramento: le righe non visibili qui sotto.
+            ispezionata=any(irregolarita.get(numero, {}).values()),
         )
         for numero, (nome, iscrizione, fiscale) in schede.items()
+    ])
+    IrregolaritaAccertata.objects.bulk_create([
+        IrregolaritaAccertata(versione_dati=versione_dati, soggetto_id=chiave[numero], tipo=tipo, visibile=visibile)
+        for numero, tipi in sorted(irregolarita.items()) for tipo, visibile in sorted(tipi.items())
     ])
     Relazione.objects.bulk_create([
         Relazione(

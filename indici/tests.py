@@ -201,6 +201,71 @@ class IndiciTest(TestCase):
         self.assertEqual(grafo.PunteggioRischio.objects.filter(sopra_soglia=True).count(), 1 + 2)
 
 
+class IrregolaritaNeiDatiTest(TestCase):
+    """Le irregolarità dei fascicoli d'indagine nella fotografia dei dati (DECISIONI.md, n. 109)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("carica_decodifiche", stdout=StringIO())
+        cls.coe = TipoIdentificativo.objects.get(codice="COE")
+        importazione.importa(CSV)
+        cls.anna = get_user_model().objects.create_user("anna", password="x")
+        cls.anna.user_permissions.add(Permission.objects.get(content_type__app_label="archivio", codename="apre_indagini"))
+        cls.anna = get_user_model().objects.get(pk=cls.anna.pk)
+
+    def nel_grafo(self, coe):
+        return grafo.Soggetto.objects.get(riferimento=f"ANAG-{anagrafica.trova(self.coe, coe).pk}").pk
+
+    def test_le_definitive_si_vedono_quelle_in_lavorazione_no_le_annullate_non_entrano(self):
+        indagine = servizi_archivio.apri_indagine(self.anna, "Operazione Tramontana")
+        casi = {
+            "10000": ("falsa_fatturazione", archivio.IRREGOLARITA_DEFINITIVA),
+            "20000": ("triangolazione", archivio.IRREGOLARITA_IN_LAVORAZIONE),
+            "54321": ("triangolazione", archivio.IRREGOLARITA_ANNULLATA),
+            "60000": ("fuori_oggetto_licenza", archivio.IRREGOLARITA_DEFINITIVA),   # non è nell'anagrafica da CSV
+        }
+        righe = {}
+        for coe, (tipo, stato) in casi.items():
+            soggetto = servizi_archivio.aggiungi_soggetto(indagine, self.coe, coe, self.anna)
+            righe[coe] = servizi_archivio.registra_irregolarita(indagine, soggetto.pk, tipo, "2026-11-30", stato, "", self.anna)
+
+        resoconto = calcolo.esegui()
+        self.assertEqual(resoconto["aziende"], 5)   # le quattro del CSV e la 60000, nodo per la sua irregolarità
+        versione = resoconto["versione_dati"]
+        accertate = {
+            (riga.soggetto_id, riga.tipo): riga.visibile
+            for riga in grafo.IrregolaritaAccertata.objects.filter(versione_dati=versione)
+        }
+        self.assertEqual(accertate, {
+            (self.nel_grafo("10000"), "falsa_fatturazione"): True,
+            (self.nel_grafo("20000"), "triangolazione"): False,
+            (self.nel_grafo("60000"), "fuori_oggetto_licenza"): True,
+        })
+        ispezionate = dict(grafo.DatiSoggetto.objects.filter(versione_dati=versione).values_list("soggetto_id", "ispezionata"))
+        self.assertEqual(
+            {coe: ispezionate[self.nel_grafo(coe)] for coe in ("10000", "20000", "54321", "60000")},
+            {"10000": True, "20000": False, "54321": False, "60000": True},
+        )
+
+        # i lettori mostrano solo le definitive: di quella in lavorazione non c'è traccia
+        interrogazione.chiudi()
+        self.addCleanup(interrogazione.chiudi)
+        self.assertEqual(interrogazione.irregolarita_accertate(self.nel_grafo("10000")), ["falsa_fatturazione"])
+        self.assertIn("falsa_fatturazione", interrogazione.stato_compliance(self.nel_grafo("10000")))
+        self.assertEqual(interrogazione.irregolarita_accertate(self.nel_grafo("20000")), [])
+        self.assertIn("Non ispezionato", interrogazione.stato_compliance(self.nel_grafo("20000")))
+
+        # senza novità la fotografia resta; un cambio di stato ne dà un'altra, e fino al calcolo c'è l'avviso
+        self.assertEqual(calcolo.esegui()["versione_dati"], versione)
+        self.assertTrue(calcolo.stato_per_le_pagine()["aggiornati"])
+        servizi_archivio.aggiorna_irregolarita(indagine, righe["20000"].pk, "2026-12-01", archivio.IRREGOLARITA_DEFINITIVA, "", self.anna)
+        self.assertFalse(calcolo.stato_per_le_pagine()["aggiornati"])
+        nuova = calcolo.esegui()["versione_dati"]
+        self.assertNotEqual(nuova, versione)
+        interrogazione.chiudi()
+        self.assertEqual(interrogazione.irregolarita_accertate(self.nel_grafo("20000")), ["triangolazione"])
+
+
 class RegoleSulleVociTest(TestCase):
     """Una regola che si appoggia a una voce del catalogo: lo stesso valore di altre società (n. 107)."""
 

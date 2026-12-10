@@ -104,6 +104,9 @@ class IrregolaritaAccertata(models.Model):
     versione_dati = models.ForeignKey(VersioneDati, on_delete=models.CASCADE, related_name="+")
     soggetto = models.ForeignKey(Soggetto, on_delete=models.PROTECT, related_name="+")
     tipo = models.CharField(max_length=60)
+    # 4.3: falso per un'irregolarità ancora in lavorazione. Serve all'addestramento ma i lettori
+    # (chat, mappa, pagine) non la mostrano: rivelerebbe un'indagine in corso (DECISIONI.md, n. 109).
+    visibile = models.BooleanField(default=True)
 
     class Meta:
         verbose_name = "irregolarità accertata"

@@ -1,6 +1,6 @@
 # >>> NOVITA (generato da aggiorna_intestazioni.py da NOVITA.md: non modificare a mano)
 #
-#   contratto.py  -  app grafo, VERSIONE 39
+#   contratto.py  -  app grafo, VERSIONE 40
 #
 #   NOVITÀ RISPETTO ALLA VERSIONE 12  ([NN] = versione che ha introdotto la novità)
 #   Parte del registro: contratto
@@ -72,6 +72,9 @@
 #        dice che viene da un documento non ancora confermato da una persona. Lo schema non
 #        cambia.
 #   [39] Nuova costante ACCESSO_PAGINA.
+#   [40] Schema 4.3 (migrazione 0006, sola espansione): su grafo_irregolarita la colonna
+#        visibile; SCHEMA_RICHIESTO passa a ~=4.3, perché un lettore più vecchio mostrerebbe
+#        anche le irregolarità in lavorazione.
 #
 # <<< NOVITA
 """
@@ -99,19 +102,20 @@ from packaging.version import InvalidVersion, Version
 # 1) PROGETTO: quale rilascio è installato. Solo provenienza: non blocca nulla.
 #    Dalla versione 20 è un numero intero (20, 21...): non essendo mai confrontato
 #    con un intervallo, un secondo numero non serviva.
-VERSIONE_CODICE = "39"
+VERSIONE_CODICE = "40"
 
 # 2) SCHEMA del database: decide se un lettore può aprire l'archivio.
 #    Secondo numero: modifiche che AGGIUNGONO (tabella, colonna facoltativa, indice).
 #    Primo numero: modifiche che TOLGONO o cambiano significato.
 #    La versione reale è quella scritta nel database dall'ultima migrazione
 #    applicata; questa costante dichiara quella prodotta dalle migrazioni del codice.
-VERSIONE_SCHEMA = "4.2"
+VERSIONE_SCHEMA = "4.3"
 #    Ciò che serve ai lettori (interrogazione, mappa, server): "~=4.2" significa
 #    almeno 4.2 e comunque 4.x. Un lettore così accetta le espansioni future.
 #    (4.1: parametri dell'amministratore, token, sessioni, richieste, mappe.
-#     4.2: per ogni sessione, come è stato fatto l'accesso e da quale programma.)
-SCHEMA_RICHIESTO = "~=4.2"
+#     4.2: per ogni sessione, come è stato fatto l'accesso e da quale programma.
+#     4.3: un'irregolarità accertata può non essere visibile ai lettori (in lavorazione).)
+SCHEMA_RICHIESTO = "~=4.3"
 
 # 3) CALCOLO: sale solo quando cambia qualcosa che altera i punteggi (modello,
 #    features, addestramento). È il primo livello della coppia calcolo/dati.
